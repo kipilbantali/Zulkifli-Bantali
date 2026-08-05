@@ -22,6 +22,8 @@ import { AuthModal } from './components/AuthModal';
 import { UserManagementModal } from './components/UserManagementModal';
 import { MarketManagementModal } from './components/MarketManagementModal';
 import { CommodityManagementModal } from './components/CommodityManagementModal';
+import { ProfileModal } from './components/ProfileModal';
+import { AuditLogViewer } from './components/AuditLogViewer';
 import {
   Radio,
   Play,
@@ -57,6 +59,8 @@ export default function App() {
   const [showUserManagementModal, setShowUserManagementModal] = useState<boolean>(false);
   const [showMarketModal, setShowMarketModal] = useState<boolean>(false);
   const [showCommodityModal, setShowCommodityModal] = useState<boolean>(false);
+  const [showProfileModal, setShowProfileModal] = useState<boolean>(false);
+  const [showAuditLogModal, setShowAuditLogModal] = useState<boolean>(false);
 
   // Realtime notification toast
   const [lastUpdatedCommodityId, setLastUpdatedCommodityId] = useState<string | undefined>(undefined);
@@ -220,6 +224,8 @@ export default function App() {
         onOpenUserManagementModal={() => setShowUserManagementModal(true)}
         onOpenMarketModal={() => setShowMarketModal(true)}
         onOpenCommodityModal={() => setShowCommodityModal(true)}
+        onOpenProfileModal={() => setShowProfileModal(true)}
+        onOpenAuditLogModal={() => setShowAuditLogModal(true)}
         onLogout={handleLogout}
         unreadAlertCount={summaries.filter((s) => s.alertLevel !== 'NORMAL').length}
       />
@@ -391,6 +397,24 @@ export default function App() {
           summaries={summaries}
           surveys={surveys}
           onClose={() => setShowExportModal(false)}
+        />
+      )}
+
+      {/* User Profile Modal */}
+      {showProfileModal && currentUser && (
+        <ProfileModal
+          currentUser={currentUser}
+          onClose={() => setShowProfileModal(false)}
+          onUpdateUser={(updatedUser) => {
+            setCurrentUser(updatedUser);
+          }}
+        />
+      )}
+
+      {/* Admin Audit Activity Log Modal */}
+      {showAuditLogModal && (
+        <AuditLogViewer
+          onClose={() => setShowAuditLogModal(false)}
         />
       )}
 

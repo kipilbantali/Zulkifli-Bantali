@@ -95,6 +95,7 @@ export interface UserProfile {
   name: string;
   nip?: string;
   assignedDistrict?: string;
+  workLocation?: string;
   role: 'ADMIN_1' | 'ADMIN_2' | 'PETUGAS';
   isAuthorized: boolean; // Managed by Admin 1 & Admin 2
   createdAt: string;

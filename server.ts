@@ -252,6 +252,92 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
   res.json({ success: true, data: userWithoutPassword });
 });
 
+// PUT /api/profile/update (Update profile details: name, nip, work location)
+app.put('/api/profile/update', (req: Request, res: Response) => {
+  const { userId, name, nip, workLocation } = req.body;
+  if (!userId) {
+    res.status(400).json({ success: false, error: 'User ID wajib disertakan' });
+    return;
+  }
+
+  const userIdx = usersState.findIndex((u) => u.id === userId);
+  if (userIdx === -1) {
+    res.status(404).json({ success: false, error: 'Pengguna tidak ditemukan' });
+    return;
+  }
+
+  if (name) usersState[userIdx].name = name.trim();
+  if (nip !== undefined) usersState[userIdx].nip = nip.trim();
+  if (workLocation !== undefined) {
+    usersState[userIdx].workLocation = workLocation.trim();
+    usersState[userIdx].assignedDistrict = workLocation.trim();
+  }
+
+  const { password: _, ...userWithoutPassword } = usersState[userIdx];
+  currentUserSession = userWithoutPassword;
+
+  // Record Audit Log
+  const auditLog: AuditLog = {
+    id: `log-${Date.now()}`,
+    userId: userWithoutPassword.id,
+    userEmail: userWithoutPassword.email,
+    userName: userWithoutPassword.name,
+    userRole: userWithoutPassword.role,
+    actionType: 'UPDATE_USER_PERMISSIONS',
+    actionDetails: `Pengguna ${userWithoutPassword.name} memperbarui profil (Lokasi Kerja: ${workLocation || 'SPPG'})`,
+    ipAddress: (req.headers['x-forwarded-for'] as string) || req.socket.remoteAddress || '127.0.0.1',
+    createdAt: new Date().toISOString(),
+  };
+  auditLogsState.unshift(auditLog);
+
+  res.json({ success: true, data: userWithoutPassword, message: 'Profil berhasil diperbarui' });
+});
+
+// PUT /api/profile/change-password (Change password)
+app.put('/api/profile/change-password', (req: Request, res: Response) => {
+  const { userId, currentPassword, newPassword } = req.body;
+  if (!userId || !currentPassword || !newPassword) {
+    res.status(400).json({ success: false, error: 'Semua field kata sandi wajib diisi' });
+    return;
+  }
+
+  if (newPassword.length < 6) {
+    res.status(400).json({ success: false, error: 'Kata sandi baru minimal 6 karakter' });
+    return;
+  }
+
+  const userIdx = usersState.findIndex((u) => u.id === userId);
+  if (userIdx === -1) {
+    res.status(404).json({ success: false, error: 'Pengguna tidak ditemukan' });
+    return;
+  }
+
+  if (usersState[userIdx].password !== currentPassword) {
+    res.status(400).json({ success: false, error: 'Kata sandi saat ini tidak cocok / salah' });
+    return;
+  }
+
+  usersState[userIdx].password = newPassword;
+
+  const { password: _, ...userWithoutPassword } = usersState[userIdx];
+
+  // Record Audit Log
+  const auditLog: AuditLog = {
+    id: `log-${Date.now()}`,
+    userId: userWithoutPassword.id,
+    userEmail: userWithoutPassword.email,
+    userName: userWithoutPassword.name,
+    userRole: userWithoutPassword.role,
+    actionType: 'UPDATE_USER_PERMISSIONS',
+    actionDetails: `Pengguna ${userWithoutPassword.name} berhasil mengubah kata sandi akun`,
+    ipAddress: (req.headers['x-forwarded-for'] as string) || req.socket.remoteAddress || '127.0.0.1',
+    createdAt: new Date().toISOString(),
+  };
+  auditLogsState.unshift(auditLog);
+
+  res.json({ success: true, message: 'Kata sandi berhasil diperbarui' });
+});
+
 // GET /api/audit-logs
 app.get('/api/audit-logs', (req: Request, res: Response) => {
   res.json({ success: true, data: auditLogsState });
@@ -285,6 +371,7 @@ app.post('/api/users', (req: Request, res: Response) => {
     name,
     nip: nip || '',
     assignedDistrict: assignedDistrict || 'Kabupaten Pusat',
+    workLocation: assignedDistrict || 'SPPG (Satuan Pelayanan Pemenuhan Gizi)',
     role: role || 'PETUGAS',
     isAuthorized: isAuthorized !== undefined ? Boolean(isAuthorized) : true,
     createdAt: new Date().toISOString(),
