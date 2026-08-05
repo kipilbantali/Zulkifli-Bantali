@@ -38,12 +38,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onClose, onLoginSuccess })
     }
   };
 
-  const handleQuickFill = (emailVal: string, passVal: string) => {
-    setEmail(emailVal);
-    setPassword(passVal);
-    setErrorMsg(null);
-  };
-
   return (
     <div className="fixed inset-0 z-50 bg-slate-900/80 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
       <div className="bg-white w-full max-w-md rounded-2xl shadow-2xl border border-slate-200 overflow-hidden relative animate-in fade-in zoom-in duration-200">
@@ -129,63 +123,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onClose, onLoginSuccess })
               <span>{loading ? 'Memverifikasi...' : 'Masuk Akun'}</span>
             </button>
           </form>
-
-          {/* Preset Quick Login Buttons for Demo */}
-          <div className="border-t border-slate-100 pt-4 space-y-2">
-            <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block">
-              Pilihan Cepat Pengujian Role (Demo):
-            </span>
-
-            <div className="grid grid-cols-1 gap-1.5 text-xs">
-              <button
-                type="button"
-                onClick={() => handleQuickFill('admin1@pantauharga.go.id', 'admin123password')}
-                className="w-full text-left p-2 rounded-lg bg-purple-50 hover:bg-purple-100 text-purple-900 border border-purple-200/80 flex items-center justify-between group transition-colors"
-              >
-                <div className="flex items-center space-x-2">
-                  <span className="px-1.5 py-0.5 bg-purple-700 text-white text-[10px] font-bold rounded">Admin 1</span>
-                  <span className="font-medium text-slate-800">Bambang S. (Admin Utama)</span>
-                </div>
-                <span className="text-[10px] text-purple-700 font-mono group-hover:underline">Gunakan</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => handleQuickFill('admin2@pantauharga.go.id', 'admin234password')}
-                className="w-full text-left p-2 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-900 border border-indigo-200/80 flex items-center justify-between group transition-colors"
-              >
-                <div className="flex items-center space-x-2">
-                  <span className="px-1.5 py-0.5 bg-indigo-700 text-white text-[10px] font-bold rounded">Admin 2</span>
-                  <span className="font-medium text-slate-800">Siti R. (Admin Pengawas)</span>
-                </div>
-                <span className="text-[10px] text-indigo-700 font-mono group-hover:underline">Gunakan</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => handleQuickFill('budi.santoso@pantauharga.go.id', 'petugas123password')}
-                className="w-full text-left p-2 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-200/80 flex items-center justify-between group transition-colors"
-              >
-                <div className="flex items-center space-x-2">
-                  <span className="px-1.5 py-0.5 bg-emerald-700 text-white text-[10px] font-bold rounded">User (Izin Aktif)</span>
-                  <span className="font-medium text-slate-800">Budi S. (Petugas Wil. I)</span>
-                </div>
-                <span className="text-[10px] text-emerald-700 font-mono group-hover:underline">Gunakan</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => handleQuickFill('ahmad.fauzi@pantauharga.go.id', 'petugas123password')}
-                className="w-full text-left p-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 flex items-center justify-between group transition-colors"
-              >
-                <div className="flex items-center space-x-2">
-                  <span className="px-1.5 py-0.5 bg-rose-600 text-white text-[10px] font-bold rounded">User (Belum Diizinkan)</span>
-                  <span className="font-medium text-slate-800">Ahmad F. (Pending Izin)</span>
-                </div>
-                <span className="text-[10px] text-slate-600 font-mono group-hover:underline">Uji Coba Cek Izin</span>
-              </button>
-            </div>
-          </div>
         </div>
       </div>
     </div>
