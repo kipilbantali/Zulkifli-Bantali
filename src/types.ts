@@ -92,6 +92,7 @@ export interface AiAnalysisResult {
 export interface UserProfile {
   id: string;
   email: string;
+  password?: string;
   name: string;
   nip?: string;
   assignedDistrict?: string;

@@ -20,19 +20,80 @@ import {
   UserProfile,
   AuditLog,
 } from './src/types';
+import {
+  isSupabaseConfigured,
+  dbFetchMarkets,
+  dbInsertMarket,
+  dbUpdateMarket,
+  dbDeleteMarket,
+  dbFetchCommodities,
+  dbInsertCommodity,
+  dbUpdateCommodity,
+  dbDeleteCommodity,
+  dbFetchUsers,
+  dbInsertUser,
+  dbUpdateUser,
+  dbDeleteUser,
+  dbFetchSurveys,
+  dbInsertSurvey,
+  dbFetchAuditLogs,
+  dbInsertAuditLog,
+} from './src/lib/serverSupabase';
 
 const app = express();
 const PORT = 3000;
 
 app.use(express.json({ limit: '10mb' }));
 
-// In-memory application data state
+// Application data state with initial fallback defaults
 let marketsState: Market[] = [...INITIAL_MARKETS];
 let commoditiesState: Commodity[] = [...INITIAL_COMMODITIES];
 let surveysState: PriceSurvey[] = generateSeedSurveys();
 let trendHistoryState: TrendDataPoint[] = generateTrendHistory();
-let usersState = [...INITIAL_USERS];
+let usersState: UserProfile[] = [...INITIAL_USERS];
 let auditLogsState: AuditLog[] = [...INITIAL_AUDIT_LOGS];
+
+// State sync function with Supabase database
+async function syncStateFromSupabase() {
+  if (!isSupabaseConfigured) return;
+  try {
+    const dbMarkets = await dbFetchMarkets();
+    if (dbMarkets && dbMarkets.length > 0) {
+      marketsState = dbMarkets;
+    }
+
+    const dbCommodities = await dbFetchCommodities();
+    if (dbCommodities && dbCommodities.length > 0) {
+      commoditiesState = dbCommodities;
+    }
+
+    const dbUsers = await dbFetchUsers();
+    if (dbUsers && dbUsers.length > 0) {
+      usersState = dbUsers;
+    }
+
+    const dbSurveys = await dbFetchSurveys(marketsState, commoditiesState);
+    if (dbSurveys && dbSurveys.length > 0) {
+      surveysState = dbSurveys;
+    }
+
+    const dbLogs = await dbFetchAuditLogs();
+    if (dbLogs && dbLogs.length > 0) {
+      auditLogsState = dbLogs;
+    }
+  } catch (err) {
+    console.error('Error syncing state from Supabase:', err);
+  }
+}
+
+// Initial state sync on startup
+syncStateFromSupabase();
+
+// Periodic background sync every 10 seconds to pick up direct database edits from Supabase Console
+setInterval(() => {
+  syncStateFromSupabase().catch(() => {});
+}, 10000);
+
 // Helper to resolve request actor dynamically per device / request header
 function getActorFromReq(req: Request) {
   const userId = (req.headers['x-user-id'] as string) || (req.query?.userId as string) || req.body?.userId;
@@ -229,7 +290,7 @@ app.post('/api/auth/logout', (req: Request, res: Response) => {
   res.json({ success: true, message: 'Berhasil keluar' });
 });
 
-app.post('/api/auth/login', (req: Request, res: Response) => {
+app.post('/api/auth/login', async (req: Request, res: Response) => {
   const { email, password } = req.body;
   if (!email || !password) {
     res.status(400).json({ success: false, error: 'Email dan kata sandi wajib diisi' });
@@ -266,12 +327,13 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
     createdAt: new Date().toISOString(),
   };
   auditLogsState.unshift(loginAuditLog);
+  await dbInsertAuditLog(loginAuditLog);
 
   res.json({ success: true, data: userWithoutPassword });
 });
 
 // PUT /api/profile/update (Update profile details: name, nip, work location)
-app.put('/api/profile/update', (req: Request, res: Response) => {
+app.put('/api/profile/update', async (req: Request, res: Response) => {
   const { userId, name, nip, workLocation } = req.body;
   if (!userId) {
     res.status(400).json({ success: false, error: 'User ID wajib disertakan' });
@@ -307,11 +369,15 @@ app.put('/api/profile/update', (req: Request, res: Response) => {
   };
   auditLogsState.unshift(auditLog);
 
+  await dbUpdateUser(userId, { name, nip, workLocation });
+  await dbInsertAuditLog(auditLog);
+  await syncStateFromSupabase();
+
   res.json({ success: true, data: userWithoutPassword, message: 'Profil berhasil diperbarui' });
 });
 
 // PUT /api/profile/change-password (Change password)
-app.put('/api/profile/change-password', (req: Request, res: Response) => {
+app.put('/api/profile/change-password', async (req: Request, res: Response) => {
   const { userId, currentPassword, newPassword } = req.body;
   if (!userId || !currentPassword || !newPassword) {
     res.status(400).json({ success: false, error: 'Semua field kata sandi wajib diisi' });
@@ -352,6 +418,10 @@ app.put('/api/profile/change-password', (req: Request, res: Response) => {
   };
   auditLogsState.unshift(auditLog);
 
+  await dbUpdateUser(userId, { password: newPassword });
+  await dbInsertAuditLog(auditLog);
+  await syncStateFromSupabase();
+
   res.json({ success: true, message: 'Kata sandi berhasil diperbarui' });
 });
 
@@ -368,7 +438,7 @@ app.get('/api/users', (req: Request, res: Response) => {
 });
 
 // POST /api/users (Add new user by Admin)
-app.post('/api/users', (req: Request, res: Response) => {
+app.post('/api/users', async (req: Request, res: Response) => {
   const { email, password, name, nip, assignedDistrict, role, isAuthorized } = req.body;
   if (!email || !password || !name) {
     res.status(400).json({ success: false, error: 'Email, kata sandi, dan nama pengguna wajib diisi' });
@@ -395,12 +465,15 @@ app.post('/api/users', (req: Request, res: Response) => {
   };
 
   usersState.push(newUser);
+  await dbInsertUser(newUser);
+  await syncStateFromSupabase();
+
   const { password: _, ...userWithoutPassword } = newUser;
   res.json({ success: true, data: userWithoutPassword });
 });
 
 // PUT /api/users/:id/authorize (Toggle/update permission status by Admin)
-app.put('/api/users/:id/authorize', (req: Request, res: Response) => {
+app.put('/api/users/:id/authorize', async (req: Request, res: Response) => {
   const { id } = req.params;
   const { isAuthorized, role } = req.body;
 
@@ -438,11 +511,15 @@ app.put('/api/users/:id/authorize', (req: Request, res: Response) => {
   };
   auditLogsState.unshift(permAuditLog);
 
+  await dbUpdateUser(id, { isAuthorized, role, email: userWithoutPassword.email });
+  await dbInsertAuditLog(permAuditLog);
+  await syncStateFromSupabase();
+
   res.json({ success: true, data: userWithoutPassword });
 });
 
 // DELETE /api/users/:id (Delete user by Admin)
-app.delete('/api/users/:id', (req: Request, res: Response) => {
+app.delete('/api/users/:id', async (req: Request, res: Response) => {
   const { id } = req.params;
   const userToDelete = usersState.find((u) => u.id === id);
 
@@ -458,6 +535,9 @@ app.delete('/api/users/:id', (req: Request, res: Response) => {
   }
 
   usersState = usersState.filter((u) => u.id !== id);
+  await dbDeleteUser(id, userToDelete.email);
+  await syncStateFromSupabase();
+
   res.json({ success: true, message: 'Pengguna berhasil dihapus' });
 });
 
@@ -468,7 +548,7 @@ app.get('/api/markets', (req: Request, res: Response) => {
 });
 
 // POST /api/markets (Add Target Market Location)
-app.post('/api/markets', (req: Request, res: Response) => {
+app.post('/api/markets', async (req: Request, res: Response) => {
   const { name, district, address, latitude, longitude } = req.body;
   if (!name || !district) {
     res.status(400).json({ success: false, error: 'Nama pasar dan kecamatan wajib diisi' });
@@ -504,12 +584,17 @@ app.post('/api/markets', (req: Request, res: Response) => {
   };
   auditLogsState.unshift(marketAuditLog);
 
+  const dbMkt = await dbInsertMarket(newMarket);
+  if (dbMkt) newMarket.id = dbMkt.id;
+  await dbInsertAuditLog(marketAuditLog);
+  await syncStateFromSupabase();
+
   broadcastRealtimeUpdate('NEW_MARKET', newMarket);
   res.json({ success: true, data: newMarket });
 });
 
 // PUT /api/markets/:id (Edit Target Market Location)
-app.put('/api/markets/:id', (req: Request, res: Response) => {
+app.put('/api/markets/:id', async (req: Request, res: Response) => {
   const { id } = req.params;
   const { name, district, address, latitude, longitude } = req.body;
 
@@ -550,12 +635,16 @@ app.put('/api/markets/:id', (req: Request, res: Response) => {
   };
   auditLogsState.unshift(marketAuditLogPut);
 
+  await dbUpdateMarket(id, updatedMarket);
+  await dbInsertAuditLog(marketAuditLogPut);
+  await syncStateFromSupabase();
+
   broadcastRealtimeUpdate('UPDATE_MARKET', updatedMarket);
   res.json({ success: true, data: updatedMarket });
 });
 
 // DELETE /api/markets/:id (Delete Target Market Location)
-app.delete('/api/markets/:id', (req: Request, res: Response) => {
+app.delete('/api/markets/:id', async (req: Request, res: Response) => {
   const { id } = req.params;
   const marketToDelete = marketsState.find((m) => m.id === id);
   if (!marketToDelete) {
@@ -584,6 +673,10 @@ app.delete('/api/markets/:id', (req: Request, res: Response) => {
   };
   auditLogsState.unshift(marketAuditLogDel);
 
+  await dbDeleteMarket(id, marketToDelete.name);
+  await dbInsertAuditLog(marketAuditLogDel);
+  await syncStateFromSupabase();
+
   res.json({ success: true, message: 'Lokasi pasar berhasil dihapus' });
 });
 
@@ -593,7 +686,7 @@ app.get('/api/commodities', (req: Request, res: Response) => {
 });
 
 // POST /api/commodities (Add Food Commodity Type)
-app.post('/api/commodities', (req: Request, res: Response) => {
+app.post('/api/commodities', async (req: Request, res: Response) => {
   const { name, category, unit, minPriceThreshold, maxPriceThreshold, basePrice } = req.body;
   if (!name || !unit) {
     res.status(400).json({ success: false, error: 'Nama komoditas dan satuan wajib diisi' });
@@ -631,12 +724,17 @@ app.post('/api/commodities', (req: Request, res: Response) => {
   };
   auditLogsState.unshift(cmdAuditLog);
 
+  const dbCmd = await dbInsertCommodity(newCommodity);
+  if (dbCmd) newCommodity.id = dbCmd.id;
+  await dbInsertAuditLog(cmdAuditLog);
+  await syncStateFromSupabase();
+
   broadcastRealtimeUpdate('NEW_COMMODITY', newCommodity);
   res.json({ success: true, data: newCommodity });
 });
 
 // PUT /api/commodities/:id (Edit Food Commodity Type)
-app.put('/api/commodities/:id', (req: Request, res: Response) => {
+app.put('/api/commodities/:id', async (req: Request, res: Response) => {
   const { id } = req.params;
   const { name, category, unit, minPriceThreshold, maxPriceThreshold, basePrice } = req.body;
 
@@ -679,12 +777,16 @@ app.put('/api/commodities/:id', (req: Request, res: Response) => {
   };
   auditLogsState.unshift(cmdAuditLogPut);
 
+  await dbUpdateCommodity(id, updatedCmd);
+  await dbInsertAuditLog(cmdAuditLogPut);
+  await syncStateFromSupabase();
+
   broadcastRealtimeUpdate('UPDATE_COMMODITY', updatedCmd);
   res.json({ success: true, data: updatedCmd });
 });
 
 // DELETE /api/commodities/:id (Delete Food Commodity Type)
-app.delete('/api/commodities/:id', (req: Request, res: Response) => {
+app.delete('/api/commodities/:id', async (req: Request, res: Response) => {
   const { id } = req.params;
   const cmdToDelete = commoditiesState.find((c) => c.id === id);
   if (!cmdToDelete) {
@@ -713,6 +815,10 @@ app.delete('/api/commodities/:id', (req: Request, res: Response) => {
   };
   auditLogsState.unshift(cmdAuditLogDel);
 
+  await dbDeleteCommodity(id, cmdToDelete.name);
+  await dbInsertAuditLog(cmdAuditLogDel);
+  await syncStateFromSupabase();
+
   res.json({ success: true, message: 'Komoditas pangan berhasil dihapus' });
 });
 
@@ -722,7 +828,7 @@ app.get('/api/surveys', (req: Request, res: Response) => {
 });
 
 // POST /api/surveys (New Survey Input by Surveyor)
-app.post('/api/surveys', (req: Request, res: Response) => {
+app.post('/api/surveys', async (req: Request, res: Response) => {
   const { marketId, commodityId, price, surveyorName, surveyorEmail, photoUrl, stockStatus, notes } = req.body;
 
   // Verify surveyor authorization if surveyorEmail is provided
@@ -744,7 +850,6 @@ app.post('/api/surveys', (req: Request, res: Response) => {
     res.status(400).json({ success: false, error: 'Pasar, komoditas, dan harga wajib diisi' });
     return;
   }
-
 
   const numericPrice = Number(price);
 
@@ -795,6 +900,20 @@ app.post('/api/surveys', (req: Request, res: Response) => {
     createdAt: new Date().toISOString(),
   };
   auditLogsState.unshift(surveyAuditLog);
+
+  // Save to Supabase
+  await dbInsertSurvey({
+    marketId: market.id,
+    commodityId: commodity.id,
+    surveyorId: surveyActor?.id,
+    surveyorName: surveyorName || surveyActor?.name || 'Petugas Lapangan',
+    price: numericPrice,
+    photoUrl,
+    stockStatus,
+    notes,
+  });
+  await dbInsertAuditLog(surveyAuditLog);
+  await syncStateFromSupabase();
 
   // Update recent trend point
   if (trendHistoryState.length > 0) {
