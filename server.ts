@@ -1,0 +1,886 @@
+import express, { Request, Response } from 'express';
+import path from 'path';
+import { GoogleGenAI } from '@google/genai';
+import {
+  INITIAL_MARKETS,
+  INITIAL_COMMODITIES,
+  INITIAL_USERS,
+  INITIAL_AUDIT_LOGS,
+  generateSeedSurveys,
+  generateTrendHistory,
+} from './src/data/mockData';
+import {
+  Market,
+  Commodity,
+  PriceSurvey,
+  CommodityPriceSummary,
+  MatrixRow,
+  TrendDataPoint,
+  UserProfile,
+  AuditLog,
+} from './src/types';
+
+const app = express();
+const PORT = 3000;
+
+app.use(express.json({ limit: '10mb' }));
+
+// In-memory application data state
+let marketsState: Market[] = [...INITIAL_MARKETS];
+let commoditiesState: Commodity[] = [...INITIAL_COMMODITIES];
+let surveysState: PriceSurvey[] = generateSeedSurveys();
+let trendHistoryState: TrendDataPoint[] = generateTrendHistory();
+let usersState = [...INITIAL_USERS];
+let auditLogsState: AuditLog[] = [...INITIAL_AUDIT_LOGS];
+let currentUserSession: any = null;
+
+
+// EventEmitter or SSE clients array for live real-time price broadcast
+const sseClients: Response[] = [];
+
+function broadcastRealtimeUpdate(type: string, data: any) {
+  const payload = `data: ${JSON.stringify({ type, data, timestamp: new Date().toISOString() })}\n\n`;
+  sseClients.forEach((client) => {
+    try {
+      client.write(payload);
+    } catch (e) {
+      // client disconnected
+    }
+  });
+}
+
+// Helper to compute commodity price summaries
+function computeCommoditySummaries(): CommodityPriceSummary[] {
+  return commoditiesState.map((cmd) => {
+    // Filter surveys for this commodity
+    const cmdSurveys = surveysState.filter((s) => s.commodityId === cmd.id);
+
+    if (cmdSurveys.length === 0) {
+      return {
+        commodityId: cmd.id,
+        commodityName: cmd.name,
+        category: cmd.category,
+        unit: cmd.unit,
+        avgPrice: cmd.basePrice,
+        prevAvgPrice: cmd.basePrice,
+        changeAmount: 0,
+        changePercent: 0,
+        status: 'STABIL',
+        lowestPrice: cmd.basePrice,
+        lowestMarketName: 'Pasar Sentral',
+        highestPrice: cmd.basePrice,
+        highestMarketName: 'Pasar Sentral',
+        minThreshold: cmd.minPriceThreshold,
+        maxThreshold: cmd.maxPriceThreshold,
+        alertLevel: 'NORMAL',
+        surveyCount: 0,
+        lastUpdated: new Date().toISOString(),
+      };
+    }
+
+    const prices = cmdSurveys.map((s) => s.price);
+    const avgPrice = Math.round(prices.reduce((a, b) => a + b, 0) / prices.length);
+    
+    // Average previous price
+    const prevPrices = cmdSurveys.map((s) => s.previousPrice || s.price);
+    const prevAvgPrice = Math.round(prevPrices.reduce((a, b) => a + b, 0) / prevPrices.length);
+
+    const changeAmount = avgPrice - prevAvgPrice;
+    const changePercent = prevAvgPrice > 0 ? Number(((changeAmount / prevAvgPrice) * 100).toFixed(1)) : 0;
+
+    let status: 'NAIK' | 'TURUN' | 'STABIL' = 'STABIL';
+    if (changePercent > 0.5) status = 'NAIK';
+    else if (changePercent < -0.5) status = 'TURUN';
+
+    // Find lowest & highest price markets
+    let lowestPrice = prices[0];
+    let lowestMarketName = cmdSurveys[0].marketName;
+    let highestPrice = prices[0];
+    let highestMarketName = cmdSurveys[0].marketName;
+
+    cmdSurveys.forEach((s) => {
+      if (s.price < lowestPrice) {
+        lowestPrice = s.price;
+        lowestMarketName = s.marketName;
+      }
+      if (s.price > highestPrice) {
+        highestPrice = s.price;
+        highestMarketName = s.marketName;
+      }
+    });
+
+    // Alert level check against min/max threshold
+    let alertLevel: 'NORMAL' | 'WASPADA' | 'ANOMALI_TINGGI' = 'NORMAL';
+    if (avgPrice > cmd.maxPriceThreshold || avgPrice < cmd.minPriceThreshold) {
+      alertLevel = 'ANOMALI_TINGGI';
+    } else if (avgPrice > cmd.maxPriceThreshold * 0.9) {
+      alertLevel = 'WASPADA';
+    }
+
+    const lastUpdated = cmdSurveys.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())[0].createdAt;
+
+    return {
+      commodityId: cmd.id,
+      commodityName: cmd.name,
+      category: cmd.category,
+      unit: cmd.unit,
+      avgPrice,
+      prevAvgPrice,
+      changeAmount,
+      changePercent,
+      status,
+      lowestPrice,
+      lowestMarketName,
+      highestPrice,
+      highestMarketName,
+      minThreshold: cmd.minPriceThreshold,
+      maxThreshold: cmd.maxPriceThreshold,
+      alertLevel,
+      surveyCount: cmdSurveys.length,
+      lastUpdated,
+    };
+  });
+}
+
+// Matrix mapping: commodity x market grid
+function computeMatrixRows(): MatrixRow[] {
+  return commoditiesState.map((cmd) => {
+    const marketPrices: Record<string, number> = {};
+    let lowestPrice = Infinity;
+    let lowestMarketId = '';
+    let highestPrice = -Infinity;
+    let highestMarketId = '';
+
+    marketsState.forEach((mkt) => {
+      const match = surveysState.find((s) => s.commodityId === cmd.id && s.marketId === mkt.id);
+      const price = match ? match.price : cmd.basePrice;
+      marketPrices[mkt.id] = price;
+
+      if (price < lowestPrice) {
+        lowestPrice = price;
+        lowestMarketId = mkt.id;
+      }
+      if (price > highestPrice) {
+        highestPrice = price;
+        highestMarketId = mkt.id;
+      }
+    });
+
+    const allPrices = Object.values(marketPrices);
+    const avgPrice = Math.round(allPrices.reduce((a, b) => a + b, 0) / (allPrices.length || 1));
+
+    return {
+      commodityId: cmd.id,
+      commodityName: cmd.name,
+      category: cmd.category,
+      unit: cmd.unit,
+      avgPrice,
+      marketPrices,
+      cheapestMarketId: lowestMarketId,
+      mostExpensiveMarketId: highestMarketId,
+    };
+  });
+}
+
+// API Routes
+
+// Realtime SSE endpoint
+app.get('/api/stream', (req: Request, res: Response) => {
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('Connection', 'keep-alive');
+  res.flushHeaders();
+
+  sseClients.push(res);
+
+  req.on('close', () => {
+    const idx = sseClients.indexOf(res);
+    if (idx !== -1) sseClients.splice(idx, 1);
+  });
+});
+
+// Authentication Endpoints
+app.get('/api/auth/me', (req: Request, res: Response) => {
+  res.json({ success: true, data: currentUserSession });
+});
+
+app.post('/api/auth/logout', (req: Request, res: Response) => {
+  currentUserSession = null;
+  res.json({ success: true, message: 'Berhasil keluar' });
+});
+
+app.post('/api/auth/login', (req: Request, res: Response) => {
+  const { email, password } = req.body;
+  if (!email || !password) {
+    res.status(400).json({ success: false, error: 'Email dan kata sandi wajib diisi' });
+    return;
+  }
+
+  const user = usersState.find((u) => u.email.toLowerCase() === email.trim().toLowerCase());
+  if (!user || user.password !== password) {
+    res.status(401).json({ success: false, error: 'Email atau kata sandi tidak cocok / salah' });
+    return;
+  }
+
+  // Check user authorization
+  if (!user.isAuthorized) {
+    res.status(403).json({
+      success: false,
+      error: 'Akun Anda terdaftar tetapi BELUM DIBERI IZIN / OTORISASI oleh Admin 1 atau Admin 2. Hubungi Admin untuk meminta izin akses.',
+    });
+    return;
+  }
+
+  const { password: _, ...userWithoutPassword } = user;
+  currentUserSession = userWithoutPassword;
+
+  // Record login audit log
+  const loginAuditLog: AuditLog = {
+    id: `log-${Date.now()}`,
+    userId: user.id,
+    userEmail: user.email,
+    userName: user.name,
+    userRole: user.role,
+    actionType: 'LOGIN',
+    actionDetails: `Pengguna ${user.name} (${user.role}) berhasil masuk ke dalam sistem`,
+    ipAddress: (req.headers['x-forwarded-for'] as string) || req.socket.remoteAddress || '127.0.0.1',
+    createdAt: new Date().toISOString(),
+  };
+  auditLogsState.unshift(loginAuditLog);
+
+  res.json({ success: true, data: userWithoutPassword });
+});
+
+// GET /api/audit-logs
+app.get('/api/audit-logs', (req: Request, res: Response) => {
+  res.json({ success: true, data: auditLogsState });
+});
+
+// User Management Endpoints
+// GET /api/users
+app.get('/api/users', (req: Request, res: Response) => {
+  const sanitizedUsers = usersState.map(({ password, ...u }) => u);
+  res.json({ success: true, data: sanitizedUsers });
+});
+
+// POST /api/users (Add new user by Admin)
+app.post('/api/users', (req: Request, res: Response) => {
+  const { email, password, name, nip, assignedDistrict, role, isAuthorized } = req.body;
+  if (!email || !password || !name) {
+    res.status(400).json({ success: false, error: 'Email, kata sandi, dan nama pengguna wajib diisi' });
+    return;
+  }
+
+  const existing = usersState.find((u) => u.email.toLowerCase() === email.trim().toLowerCase());
+  if (existing) {
+    res.status(400).json({ success: false, error: 'Pengguna dengan email ini sudah terdaftar' });
+    return;
+  }
+
+  const newUser = {
+    id: `usr-${Date.now()}`,
+    email: email.trim().toLowerCase(),
+    password,
+    name,
+    nip: nip || '',
+    assignedDistrict: assignedDistrict || 'Kabupaten Pusat',
+    role: role || 'PETUGAS',
+    isAuthorized: isAuthorized !== undefined ? Boolean(isAuthorized) : true,
+    createdAt: new Date().toISOString(),
+  };
+
+  usersState.push(newUser);
+  const { password: _, ...userWithoutPassword } = newUser;
+  res.json({ success: true, data: userWithoutPassword });
+});
+
+// PUT /api/users/:id/authorize (Toggle/update permission status by Admin)
+app.put('/api/users/:id/authorize', (req: Request, res: Response) => {
+  const { id } = req.params;
+  const { isAuthorized, role } = req.body;
+
+  const userIndex = usersState.findIndex((u) => u.id === id);
+  if (userIndex === -1) {
+    res.status(404).json({ success: false, error: 'Pengguna tidak ditemukan' });
+    return;
+  }
+
+  if (isAuthorized !== undefined) {
+    usersState[userIndex].isAuthorized = Boolean(isAuthorized);
+  }
+  if (role) {
+    usersState[userIndex].role = role;
+  }
+
+  const { password: _, ...userWithoutPassword } = usersState[userIndex];
+  if (currentUserSession && currentUserSession.id === id) {
+    currentUserSession = userWithoutPassword;
+  }
+
+  // Record audit log for permission update
+  const adminName = currentUserSession?.name || 'Admin';
+  const adminEmail = currentUserSession?.email || 'admin@pantauharga.go.id';
+  const adminRole = currentUserSession?.role || 'ADMIN_1';
+  const statusTxt = userWithoutPassword.isAuthorized ? 'MEMBERIKAN IZIN' : 'MEMBEKUKAN IZIN';
+
+  const permAuditLog: AuditLog = {
+    id: `log-${Date.now()}`,
+    userId: currentUserSession?.id,
+    userEmail: adminEmail,
+    userName: adminName,
+    userRole: adminRole,
+    actionType: 'UPDATE_USER_PERMISSIONS',
+    actionDetails: `${adminName} (${adminRole}) ${statusTxt} survei lapangan untuk akun ${userWithoutPassword.name} (${userWithoutPassword.email})`,
+    ipAddress: (req.headers['x-forwarded-for'] as string) || req.socket.remoteAddress || '127.0.0.1',
+    createdAt: new Date().toISOString(),
+  };
+  auditLogsState.unshift(permAuditLog);
+
+  res.json({ success: true, data: userWithoutPassword });
+});
+
+// DELETE /api/users/:id (Delete user by Admin)
+app.delete('/api/users/:id', (req: Request, res: Response) => {
+  const { id } = req.params;
+  const userToDelete = usersState.find((u) => u.id === id);
+
+  if (!userToDelete) {
+    res.status(404).json({ success: false, error: 'Pengguna tidak ditemukan' });
+    return;
+  }
+
+  // Protect Admin 1 from accidental deletion
+  if (userToDelete.role === 'ADMIN_1') {
+    res.status(400).json({ success: false, error: 'Admin 1 Utama tidak dapat dihapus' });
+    return;
+  }
+
+  usersState = usersState.filter((u) => u.id !== id);
+  res.json({ success: true, message: 'Pengguna berhasil dihapus' });
+});
+
+
+// GET /api/markets
+app.get('/api/markets', (req: Request, res: Response) => {
+  res.json({ success: true, data: marketsState });
+});
+
+// POST /api/markets (Add Target Market Location)
+app.post('/api/markets', (req: Request, res: Response) => {
+  const { name, district, address, latitude, longitude } = req.body;
+  if (!name || !district) {
+    res.status(400).json({ success: false, error: 'Nama pasar dan kecamatan wajib diisi' });
+    return;
+  }
+  const newMarket: Market = {
+    id: `mkt-${Date.now()}`,
+    name,
+    district,
+    address: address || '',
+    latitude: Number(latitude) || -7.6298,
+    longitude: Number(longitude) || 111.5239,
+    createdAt: new Date().toISOString(),
+  };
+  marketsState.push(newMarket);
+
+  // Audit log entry
+  const actorName = currentUserSession?.name || 'Admin';
+  const actorEmail = currentUserSession?.email || 'admin@pantauharga.go.id';
+  const actorRole = currentUserSession?.role || 'ADMIN_1';
+  const marketAuditLog: AuditLog = {
+    id: `log-${Date.now()}`,
+    userId: currentUserSession?.id,
+    userEmail: actorEmail,
+    userName: actorName,
+    userRole: actorRole,
+    actionType: 'UPDATE_USER_PERMISSIONS',
+    actionDetails: `${actorName} (${actorRole}) menambahkan lokasi target pasar baru: ${name} (${district})`,
+    targetMarket: name,
+    ipAddress: (req.headers['x-forwarded-for'] as string) || req.socket.remoteAddress || '127.0.0.1',
+    createdAt: new Date().toISOString(),
+  };
+  auditLogsState.unshift(marketAuditLog);
+
+  broadcastRealtimeUpdate('NEW_MARKET', newMarket);
+  res.json({ success: true, data: newMarket });
+});
+
+// PUT /api/markets/:id (Edit Target Market Location)
+app.put('/api/markets/:id', (req: Request, res: Response) => {
+  const { id } = req.params;
+  const { name, district, address, latitude, longitude } = req.body;
+
+  const marketIndex = marketsState.findIndex((m) => m.id === id);
+  if (marketIndex === -1) {
+    res.status(404).json({ success: false, error: 'Pasar tidak ditemukan' });
+    return;
+  }
+
+  const oldMarket = marketsState[marketIndex];
+  const updatedMarket: Market = {
+    ...oldMarket,
+    name: name || oldMarket.name,
+    district: district || oldMarket.district,
+    address: address !== undefined ? address : oldMarket.address,
+    latitude: latitude !== undefined ? Number(latitude) : oldMarket.latitude,
+    longitude: longitude !== undefined ? Number(longitude) : oldMarket.longitude,
+  };
+
+  marketsState[marketIndex] = updatedMarket;
+
+  // Audit log entry
+  const actorName = currentUserSession?.name || 'Admin';
+  const actorEmail = currentUserSession?.email || 'admin@pantauharga.go.id';
+  const actorRole = currentUserSession?.role || 'ADMIN_1';
+  const marketAuditLog: AuditLog = {
+    id: `log-${Date.now()}`,
+    userId: currentUserSession?.id,
+    userEmail: actorEmail,
+    userName: actorName,
+    userRole: actorRole,
+    actionType: 'UPDATE_USER_PERMISSIONS',
+    actionDetails: `${actorName} (${actorRole}) memperbarui data lokasi pasar: ${updatedMarket.name} (${updatedMarket.district})`,
+    targetMarket: updatedMarket.name,
+    ipAddress: (req.headers['x-forwarded-for'] as string) || req.socket.remoteAddress || '127.0.0.1',
+    createdAt: new Date().toISOString(),
+  };
+  auditLogsState.unshift(marketAuditLog);
+
+  broadcastRealtimeUpdate('UPDATE_MARKET', updatedMarket);
+  res.json({ success: true, data: updatedMarket });
+});
+
+// DELETE /api/markets/:id (Delete Target Market Location)
+app.delete('/api/markets/:id', (req: Request, res: Response) => {
+  const { id } = req.params;
+  const marketToDelete = marketsState.find((m) => m.id === id);
+  if (!marketToDelete) {
+    res.status(404).json({ success: false, error: 'Pasar tidak ditemukan' });
+    return;
+  }
+
+  marketsState = marketsState.filter((m) => m.id !== id);
+
+  // Audit log entry
+  const actorName = currentUserSession?.name || 'Admin';
+  const actorEmail = currentUserSession?.email || 'admin@pantauharga.go.id';
+  const actorRole = currentUserSession?.role || 'ADMIN_1';
+  const marketAuditLog: AuditLog = {
+    id: `log-${Date.now()}`,
+    userId: currentUserSession?.id,
+    userEmail: actorEmail,
+    userName: actorName,
+    userRole: actorRole,
+    actionType: 'UPDATE_USER_PERMISSIONS',
+    actionDetails: `${actorName} (${actorRole}) menghapus lokasi target pasar: ${marketToDelete.name} (${marketToDelete.district})`,
+    targetMarket: marketToDelete.name,
+    ipAddress: (req.headers['x-forwarded-for'] as string) || req.socket.remoteAddress || '127.0.0.1',
+    createdAt: new Date().toISOString(),
+  };
+  auditLogsState.unshift(marketAuditLog);
+
+  res.json({ success: true, message: 'Lokasi pasar berhasil dihapus' });
+});
+
+// GET /api/commodities
+app.get('/api/commodities', (req: Request, res: Response) => {
+  res.json({ success: true, data: commoditiesState });
+});
+
+// POST /api/commodities (Add Food Commodity Type)
+app.post('/api/commodities', (req: Request, res: Response) => {
+  const { name, category, unit, minPriceThreshold, maxPriceThreshold, basePrice } = req.body;
+  if (!name || !unit) {
+    res.status(400).json({ success: false, error: 'Nama komoditas dan satuan wajib diisi' });
+    return;
+  }
+  const newCommodity: Commodity = {
+    id: `cmd-${Date.now()}`,
+    name,
+    category: category || 'Sembako',
+    unit,
+    minPriceThreshold: Number(minPriceThreshold) || 5000,
+    maxPriceThreshold: Number(maxPriceThreshold) || 100000,
+    basePrice: Number(basePrice) || 20000,
+    createdAt: new Date().toISOString(),
+  };
+  commoditiesState.push(newCommodity);
+
+  // Audit log entry
+  const actorName = currentUserSession?.name || 'Petugas Lapangan';
+  const actorEmail = currentUserSession?.email || 'petugas@pantauharga.go.id';
+  const actorRole = currentUserSession?.role || 'PETUGAS';
+  const cmdAuditLog: AuditLog = {
+    id: `log-${Date.now()}`,
+    userId: currentUserSession?.id,
+    userEmail: actorEmail,
+    userName: actorName,
+    userRole: actorRole,
+    actionType: 'INPUT_SURVEY',
+    actionDetails: `${actorName} (${actorRole}) menginput jenis komoditas pangan baru: ${name} (${category}, Satuan: ${unit})`,
+    targetCommodity: name,
+    priceRecorded: Number(basePrice) || undefined,
+    ipAddress: (req.headers['x-forwarded-for'] as string) || req.socket.remoteAddress || '127.0.0.1',
+    createdAt: new Date().toISOString(),
+  };
+  auditLogsState.unshift(cmdAuditLog);
+
+  broadcastRealtimeUpdate('NEW_COMMODITY', newCommodity);
+  res.json({ success: true, data: newCommodity });
+});
+
+// PUT /api/commodities/:id (Edit Food Commodity Type)
+app.put('/api/commodities/:id', (req: Request, res: Response) => {
+  const { id } = req.params;
+  const { name, category, unit, minPriceThreshold, maxPriceThreshold, basePrice } = req.body;
+
+  const cmdIndex = commoditiesState.findIndex((c) => c.id === id);
+  if (cmdIndex === -1) {
+    res.status(404).json({ success: false, error: 'Komoditas tidak ditemukan' });
+    return;
+  }
+
+  const oldCmd = commoditiesState[cmdIndex];
+  const updatedCmd: Commodity = {
+    ...oldCmd,
+    name: name || oldCmd.name,
+    category: category || oldCmd.category,
+    unit: unit || oldCmd.unit,
+    minPriceThreshold: minPriceThreshold !== undefined ? Number(minPriceThreshold) : oldCmd.minPriceThreshold,
+    maxPriceThreshold: maxPriceThreshold !== undefined ? Number(maxPriceThreshold) : oldCmd.maxPriceThreshold,
+    basePrice: basePrice !== undefined ? Number(basePrice) : oldCmd.basePrice,
+  };
+
+  commoditiesState[cmdIndex] = updatedCmd;
+
+  // Audit log entry
+  const actorName = currentUserSession?.name || 'Petugas Lapangan';
+  const actorEmail = currentUserSession?.email || 'petugas@pantauharga.go.id';
+  const actorRole = currentUserSession?.role || 'PETUGAS';
+  const cmdAuditLog: AuditLog = {
+    id: `log-${Date.now()}`,
+    userId: currentUserSession?.id,
+    userEmail: actorEmail,
+    userName: actorName,
+    userRole: actorRole,
+    actionType: 'UPDATE_PRICE',
+    actionDetails: `${actorName} (${actorRole}) memperbarui data komoditas pangan: ${updatedCmd.name} (${updatedCmd.category})`,
+    targetCommodity: updatedCmd.name,
+    priceRecorded: updatedCmd.basePrice,
+    ipAddress: (req.headers['x-forwarded-for'] as string) || req.socket.remoteAddress || '127.0.0.1',
+    createdAt: new Date().toISOString(),
+  };
+  auditLogsState.unshift(cmdAuditLog);
+
+  broadcastRealtimeUpdate('UPDATE_COMMODITY', updatedCmd);
+  res.json({ success: true, data: updatedCmd });
+});
+
+// DELETE /api/commodities/:id (Delete Food Commodity Type)
+app.delete('/api/commodities/:id', (req: Request, res: Response) => {
+  const { id } = req.params;
+  const cmdToDelete = commoditiesState.find((c) => c.id === id);
+  if (!cmdToDelete) {
+    res.status(404).json({ success: false, error: 'Komoditas tidak ditemukan' });
+    return;
+  }
+
+  commoditiesState = commoditiesState.filter((c) => c.id !== id);
+
+  // Audit log entry
+  const actorName = currentUserSession?.name || 'Petugas Lapangan';
+  const actorEmail = currentUserSession?.email || 'petugas@pantauharga.go.id';
+  const actorRole = currentUserSession?.role || 'PETUGAS';
+  const cmdAuditLog: AuditLog = {
+    id: `log-${Date.now()}`,
+    userId: currentUserSession?.id,
+    userEmail: actorEmail,
+    userName: actorName,
+    userRole: actorRole,
+    actionType: 'UPDATE_PRICE',
+    actionDetails: `${actorName} (${actorRole}) menghapus komoditas pangan: ${cmdToDelete.name}`,
+    targetCommodity: cmdToDelete.name,
+    ipAddress: (req.headers['x-forwarded-for'] as string) || req.socket.remoteAddress || '127.0.0.1',
+    createdAt: new Date().toISOString(),
+  };
+  auditLogsState.unshift(cmdAuditLog);
+
+  res.json({ success: true, message: 'Komoditas pangan berhasil dihapus' });
+});
+
+// GET /api/surveys
+app.get('/api/surveys', (req: Request, res: Response) => {
+  res.json({ success: true, data: surveysState });
+});
+
+// POST /api/surveys (New Survey Input by Surveyor)
+app.post('/api/surveys', (req: Request, res: Response) => {
+  const { marketId, commodityId, price, surveyorName, surveyorEmail, photoUrl, stockStatus, notes } = req.body;
+
+  // Verify surveyor authorization if surveyorEmail is provided
+  if (surveyorEmail) {
+    const user = usersState.find((u) => u.email.toLowerCase() === surveyorEmail.trim().toLowerCase());
+    if (user && !user.isAuthorized) {
+      res.status(403).json({
+        success: false,
+        error: 'Akses ditolak: Akun Anda belum mendapatkan izin/otorisasi dari Admin 1 atau Admin 2.',
+      });
+      return;
+    }
+  }
+
+  const market = marketsState.find((m) => m.id === marketId);
+  const commodity = commoditiesState.find((c) => c.id === commodityId);
+
+  if (!market || !commodity || !price) {
+    res.status(400).json({ success: false, error: 'Pasar, komoditas, dan harga wajib diisi' });
+    return;
+  }
+
+
+  const numericPrice = Number(price);
+
+  // Find previous price for this commodity & market
+  const existingSurvey = surveysState.find((s) => s.commodityId === commodityId && s.marketId === marketId);
+  const previousPrice = existingSurvey ? existingSurvey.price : commodity.basePrice;
+  const changeAmount = numericPrice - previousPrice;
+  const changePercent = previousPrice > 0 ? Number(((changeAmount / previousPrice) * 100).toFixed(1)) : 0;
+
+  const newSurvey: PriceSurvey = {
+    id: `srv-${Date.now()}`,
+    marketId: market.id,
+    marketName: market.name,
+    district: market.district,
+    commodityId: commodity.id,
+    commodityName: commodity.name,
+    category: commodity.category,
+    unit: commodity.unit,
+    surveyorId: 'usr-surveyor-active',
+    surveyorName: surveyorName || 'Petugas Lapangan',
+    price: numericPrice,
+    previousPrice,
+    changePercent,
+    photoUrl: photoUrl || 'https://images.unsplash.com/photo-1542838132-92c53300491e?auto=format&fit=crop&w=400&q=80',
+    stockStatus: stockStatus || 'Cukup',
+    notes: notes || '',
+    isVerified: true,
+    createdAt: new Date().toISOString(),
+  };
+
+  // Replace or prepend survey
+  surveysState = [newSurvey, ...surveysState.filter((s) => !(s.marketId === marketId && s.commodityId === commodityId))];
+
+  // Record audit log entry for survey input/price update
+  const surveyAuditLog: AuditLog = {
+    id: `log-${Date.now()}`,
+    userId: currentUserSession?.id || 'usr-surveyor-active',
+    userEmail: surveyorEmail || currentUserSession?.email || 'budi.santoso@pantauharga.go.id',
+    userName: surveyorName || currentUserSession?.name || 'Petugas Lapangan',
+    userRole: currentUserSession?.role || 'PETUGAS',
+    actionType: existingSurvey ? 'UPDATE_PRICE' : 'INPUT_SURVEY',
+    actionDetails: `Petugas ${surveyorName || 'Lapangan'} ${existingSurvey ? 'memperbarui' : 'menginput'} harga ${commodity.name} sebesar Rp ${numericPrice.toLocaleString('id-ID')}/${commodity.unit} di ${market.name} (Stok: ${stockStatus || 'Cukup'})`,
+    targetMarket: market.name,
+    targetCommodity: commodity.name,
+    priceRecorded: numericPrice,
+    ipAddress: (req.headers['x-forwarded-for'] as string) || req.socket.remoteAddress || '127.0.0.1',
+    createdAt: new Date().toISOString(),
+  };
+  auditLogsState.unshift(surveyAuditLog);
+
+  // Update recent trend point
+  if (trendHistoryState.length > 0) {
+    const latestTrend = trendHistoryState[trendHistoryState.length - 1];
+    if (commodity.name in latestTrend) {
+      latestTrend[commodity.name] = numericPrice;
+    }
+  }
+
+  // Check threshold warning
+  let thresholdAlert = false;
+  let thresholdMsg = '';
+  if (numericPrice > commodity.maxPriceThreshold) {
+    thresholdAlert = true;
+    thresholdMsg = `PERINGATAN: Harga ${commodity.name} di ${market.name} (Rp ${numericPrice.toLocaleString('id-ID')}) MENGELEBIHI Batas HET Maksimum (Rp ${commodity.maxPriceThreshold.toLocaleString('id-ID')})!`;
+  } else if (numericPrice < commodity.minPriceThreshold) {
+    thresholdAlert = true;
+    thresholdMsg = `PERINGATAN: Harga ${commodity.name} di ${market.name} (Rp ${numericPrice.toLocaleString('id-ID')}) DI BAWAH Batas HAP Minimum (Rp ${commodity.minPriceThreshold.toLocaleString('id-ID')})!`;
+  }
+
+  // Broadcast realtime WebSocket/SSE update
+  broadcastRealtimeUpdate('NEW_SURVEY', {
+    survey: newSurvey,
+    summaries: computeCommoditySummaries(),
+    matrix: computeMatrixRows(),
+    thresholdAlert,
+    thresholdMsg,
+  });
+
+  res.json({
+    success: true,
+    data: newSurvey,
+    thresholdAlert,
+    thresholdMsg,
+  });
+});
+
+// GET /api/prices/summary
+app.get('/api/prices/summary', (req: Request, res: Response) => {
+  const summaries = computeCommoditySummaries();
+  res.json({ success: true, data: summaries });
+});
+
+// GET /api/prices/matrix
+app.get('/api/prices/matrix', (req: Request, res: Response) => {
+  const matrix = computeMatrixRows();
+  res.json({ success: true, data: matrix, markets: marketsState });
+});
+
+// GET /api/prices/trends
+app.get('/api/prices/trends', (req: Request, res: Response) => {
+  res.json({ success: true, data: trendHistoryState });
+});
+
+// POST /api/ai/analyze (Gemini AI Market Intelligence)
+app.post('/api/ai/analyze', async (req: Request, res: Response) => {
+  try {
+    const apiKey = process.env.GEMINI_API_KEY;
+    const summaries = computeCommoditySummaries();
+
+    if (!apiKey) {
+      // Fallback structured AI response if API key is missing
+      const topSpike = summaries.slice().sort((a, b) => b.changePercent - a.changePercent)[0];
+      const topDrop = summaries.slice().sort((a, b) => a.changePercent - b.changePercent)[0];
+
+      res.json({
+        success: true,
+        data: {
+          headline: 'Analisis Stabilitas Harga Bahan Pokok Kabupaten',
+          summary: `Berdasarkan ${surveysState.length} data survei pasar terkini, sebagian besar komoditas dalam kondisi relatif stabil. ${topSpike ? `Peningkatan tertinggi tercatat pada ${topSpike.commodityName} sebesar ${topSpike.changePercent}%.` : ''}`,
+          topSpikes: summaries
+            .filter((s) => s.changePercent > 0)
+            .sort((a, b) => b.changePercent - a.changePercent)
+            .slice(0, 3)
+            .map((s) => ({
+              name: s.commodityName,
+              change: `+${s.changePercent}%`,
+              reason: `Harga rata-rata Rp ${s.avgPrice.toLocaleString('id-ID')}/${s.unit}. Termahal di ${s.highestMarketName}.`,
+            })),
+          topDrops: summaries
+            .filter((s) => s.changePercent < 0)
+            .sort((a, b) => a.changePercent - b.changePercent)
+            .slice(0, 3)
+            .map((s) => ({
+              name: s.commodityName,
+              change: `${s.changePercent}%`,
+              reason: `Harga rata-rata Rp ${s.avgPrice.toLocaleString('id-ID')}/${s.unit}. Termurah di ${s.lowestMarketName}.`,
+            })),
+          policyRecommendations: [
+            'Lakukan Operasi Pasar Murah Khusus komoditas dengan kenaikan > 5%.',
+            'Koordinasi dengan distributor daerah untuk memperlancar rantai pasok ke pasar-pasar dengan harga tertinggi.',
+            'Monitoring rutin harian pada komoditas bumbu dapur menjelang akhir pekan.',
+          ],
+          riskLevel: topSpike && topSpike.changePercent > 8 ? 'WASPADA' : 'SEDANG',
+          generatedAt: new Date().toISOString(),
+        },
+      });
+      return;
+    }
+
+    const ai = new GoogleGenAI({ apiKey });
+
+    const dataPrompt = JSON.stringify(
+      summaries.map((s) => ({
+        komoditas: s.commodityName,
+        kategori: s.category,
+        hargaRataRata: `Rp ${s.avgPrice.toLocaleString('id-ID')}/${s.unit}`,
+        perubahanPersen: `${s.changePercent}%`,
+        pasarTermurah: `${s.lowestMarketName} (Rp ${s.lowestPrice.toLocaleString('id-ID')})`,
+        pasarTermahal: `${s.highestMarketName} (Rp ${s.highestPrice.toLocaleString('id-ID')})`,
+        statusAmbang: s.alertLevel,
+      })),
+      null,
+      2
+    );
+
+    const prompt = `Anda adalah Analis Ekonomi & Pangan Pemda Kabupaten.
+Analisis data survei harga komoditas pasar berikut ini:
+
+${dataPrompt}
+
+Berikan respons JSON murni tanpa markdown triple backticks dengan skema berikut:
+{
+  "headline": "Judul singkat eksekutif analisis pasar",
+  "summary": "Ringkasan situasi inflasi dan harga pasar saat ini dalam 2-3 kalimat",
+  "topSpikes": [
+    { "name": "Nama Komoditas", "change": "+X%", "reason": "Penjelasan penyebab/situasi" }
+  ],
+  "topDrops": [
+    { "name": "Nama Komoditas", "change": "-X%", "reason": "Penjelasan situasi" }
+  ],
+  "policyRecommendations": [
+    "Rekomendasi langkah taktis pemerintah daerah 1",
+    "Rekomendasi langkah taktis 2",
+    "Rekomendasi langkah taktis 3"
+  ],
+  "riskLevel": "RENDAH" | "SEDANG" | "TINGGI" | "KRITIS"
+}`;
+
+    const response = await ai.models.generateContent({
+      model: 'gemini-2.5-flash',
+      contents: prompt,
+      config: {
+        responseMimeType: 'application/json',
+      },
+    });
+
+    const responseText = response.text || '';
+    let parsedResult;
+    try {
+      parsedResult = JSON.parse(responseText);
+    } catch (e) {
+      parsedResult = {
+        headline: 'Hasil Ringkasan Pemantauan Pasar',
+        summary: responseText,
+        topSpikes: [],
+        topDrops: [],
+        policyRecommendations: ['Lakukan pengecekan stok di pergudangan.'],
+        riskLevel: 'SEDANG',
+      };
+    }
+
+    res.json({
+      success: true,
+      data: {
+        ...parsedResult,
+        generatedAt: new Date().toISOString(),
+      },
+    });
+  } catch (err: any) {
+    console.error('Gemini AI error:', err);
+    res.status(500).json({ success: false, error: err?.message || 'Gagal menghasilkan analisis AI' });
+  }
+});
+
+// Start Server Setup with Vite
+async function startServer() {
+  if (process.env.NODE_ENV !== 'production') {
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distPath = path.join(process.cwd(), 'dist');
+    app.use(express.static(distPath));
+    app.get('*all', (req, res) => {
+      res.sendFile(path.join(distPath, 'index.html'));
+    });
+  }
+
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`PantauHarga Server running on http://0.0.0.0:${PORT}`);
+  });
+}
+
+startServer();

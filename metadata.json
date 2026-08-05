@@ -1,0 +1,6 @@
+{
+  "name": "PantauHarga",
+  "description": "Sistem pemantauan dan input hasil survei pasar yang mampu menyajikan perbandingan data harga secara real-time melalui dasbor intuitif.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
