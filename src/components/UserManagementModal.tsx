@@ -71,8 +71,12 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({ curren
     try {
       const res = await fetch(`/api/users/${userId}/authorize`, {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ isAuthorized: !currentAuthorized }),
+        headers: {
+          'Content-Type': 'application/json',
+          'x-user-id': currentUser.id,
+          'x-user-email': currentUser.email,
+        },
+        body: JSON.stringify({ isAuthorized: !currentAuthorized, userId: currentUser.id }),
       });
       const data = await res.json();
       if (data.success) {
@@ -96,6 +100,10 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({ curren
     try {
       const res = await fetch(`/api/users/${userId}`, {
         method: 'DELETE',
+        headers: {
+          'x-user-id': currentUser.id,
+          'x-user-email': currentUser.email,
+        },
       });
       const data = await res.json();
       if (data.success) {

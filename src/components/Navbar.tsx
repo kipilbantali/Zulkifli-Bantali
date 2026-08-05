@@ -84,85 +84,31 @@ export const Navbar: React.FC<NavbarProps> = ({
             <span className="text-[11px] text-slate-400">Pembaruan Otomatis</span>
           </div>
 
-          {/* Right Action Controls */}
-          <div className="flex items-center space-x-2 sm:space-x-2.5">
-            {/* Quick Input Survey Button */}
-            <button
-              onClick={onOpenSurveyModal}
-              className="inline-flex items-center space-x-1.5 px-3 py-1.5 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white text-xs font-semibold rounded-lg shadow-md hover:shadow-emerald-900/30 transition-all active:scale-95"
-            >
-              <PlusCircle className="w-4 h-4" />
-              <span className="hidden sm:inline">+ Input Hasil Survei</span>
-              <span className="sm:hidden">Survei</span>
-            </button>
-
-            {/* Input Food Commodity Button (For Users & Petugas) */}
-            <button
-              onClick={onOpenCommodityModal}
-              title="Input Jenis Komoditas Pangan Baru (Role User / Petugas)"
-              className="inline-flex items-center space-x-1 px-2.5 py-1.5 bg-teal-950/90 hover:bg-teal-900 text-teal-300 border border-teal-700/80 rounded-lg text-xs font-semibold transition-all"
-            >
-              <Tag className="w-3.5 h-3.5 text-teal-400" />
-              <span className="hidden sm:inline">+ Komoditas Pangan</span>
-            </button>
-
-            {/* Admin Target Market Management Button */}
-            {isAdmin && (
-              <button
-                onClick={onOpenMarketModal}
-                title="Kelola Lokasi Target Pasar: Tambah, Edit, Hapus (Role Admin)"
-                className="inline-flex items-center space-x-1 px-2.5 py-1.5 bg-emerald-950/90 hover:bg-emerald-900 text-emerald-300 border border-emerald-700/80 rounded-lg text-xs font-semibold transition-all"
-              >
-                <Store className="w-3.5 h-3.5 text-emerald-400" />
-                <span className="hidden sm:inline">Lokasi Pasar</span>
-              </button>
-            )}
-
+          {/* Right Action Controls: Export Report & Account Profile */}
+          <div className="flex items-center space-x-2 sm:space-x-3">
             {/* Export Report Button */}
             <button
               onClick={onOpenExport}
               title="Unduh / Cetak Laporan"
-              className="p-1.5 text-slate-300 hover:text-white bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-lg transition-colors"
+              className="inline-flex items-center space-x-1.5 px-3 py-1.5 text-xs font-medium text-slate-200 hover:text-white bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-lg transition-colors"
             >
-              <Download className="w-4 h-4" />
+              <Download className="w-4 h-4 text-emerald-400" />
+              <span className="hidden sm:inline">Export Laporan</span>
             </button>
-
-            {/* Admin User Management & Audit Log Buttons */}
-            {isAdmin && (
-              <>
-                <button
-                  onClick={onOpenAuditLogModal}
-                  title="View Log Aktivitas survei & audit petugas (Role Admin)"
-                  className="inline-flex items-center space-x-1 px-2.5 py-1.5 bg-amber-950/90 hover:bg-amber-900 text-amber-200 border border-amber-700/80 rounded-lg text-xs font-semibold transition-all"
-                >
-                  <FileText className="w-3.5 h-3.5 text-amber-400" />
-                  <span className="hidden sm:inline">Log Aktivitas</span>
-                </button>
-
-                <button
-                  onClick={onOpenUserManagementModal}
-                  title="Kelola Akun Pengguna & Izin Survei (Admin Panel)"
-                  className="inline-flex items-center space-x-1 px-2.5 py-1.5 bg-purple-900/80 hover:bg-purple-800 text-purple-200 border border-purple-700/80 rounded-lg text-xs font-semibold transition-all"
-                >
-                  <Users className="w-3.5 h-3.5 text-purple-400" />
-                  <span className="hidden sm:inline">Pengguna</span>
-                </button>
-              </>
-            )}
 
             {/* Auth / Account Profile Badge */}
             {currentUser ? (
-              <div className="flex items-center space-x-1.5 bg-slate-800 border border-slate-700 pl-2 pr-1 py-1 rounded-lg">
+              <div className="flex items-center space-x-1.5 bg-slate-800 border border-slate-700 pl-2.5 pr-1 py-1 rounded-lg">
                 <button
                   onClick={onOpenProfileModal}
                   title="Buka Profil Saya & Ubah Kata Sandi"
-                  className="flex items-center space-x-1.5 text-left hover:opacity-90 transition-opacity"
+                  className="flex items-center space-x-2 text-left hover:opacity-90 transition-opacity"
                 >
                   <div className="w-6 h-6 rounded-md bg-teal-600 text-white flex items-center justify-center text-xs font-bold uppercase shrink-0">
                     {currentUser.name ? currentUser.name.charAt(0) : 'U'}
                   </div>
                   <div className="flex flex-col text-left">
-                    <span className="text-[11px] font-bold text-white max-w-[90px] sm:max-w-[120px] truncate">
+                    <span className="text-[11px] font-bold text-white max-w-[100px] sm:max-w-[130px] truncate">
                       {currentUser.name}
                     </span>
                     <span className="text-[9px] text-emerald-400 font-semibold uppercase tracking-wider">
@@ -205,99 +151,128 @@ export const Navbar: React.FC<NavbarProps> = ({
         </div>
       </div>
 
-      {/* Navigation Tabs Bar */}
-      <div className="bg-slate-950/80 border-t border-slate-800/80 px-4 sm:px-6 lg:px-8">
-        <div className="max-w-7xl mx-auto flex items-center space-x-1 overflow-x-auto py-2 scrollbar-none">
-          <button
-            onClick={() => setActiveTab('dashboard')}
-            className={`flex items-center space-x-2 px-3.5 py-2 rounded-lg text-xs font-medium whitespace-nowrap transition-all ${
-              activeTab === 'dashboard'
-                ? 'bg-emerald-600 text-white font-semibold shadow-sm'
-                : 'text-slate-300 hover:text-white hover:bg-slate-800/60'
-            }`}
-          >
-            <LayoutDashboard className="w-4 h-4" />
-            <span>Dasbor Pemantauan</span>
-          </button>
-
-          <button
-            onClick={() => setActiveTab('matrix')}
-            className={`flex items-center space-x-2 px-3.5 py-2 rounded-lg text-xs font-medium whitespace-nowrap transition-all ${
-              activeTab === 'matrix'
-                ? 'bg-emerald-600 text-white font-semibold shadow-sm'
-                : 'text-slate-300 hover:text-white hover:bg-slate-800/60'
-            }`}
-          >
-            <Grid className="w-4 h-4" />
-            <span>Matriks Perbandingan Pasar</span>
-          </button>
-
-          <button
-            onClick={() => setActiveTab('trends')}
-            className={`flex items-center space-x-2 px-3.5 py-2 rounded-lg text-xs font-medium whitespace-nowrap transition-all ${
-              activeTab === 'trends'
-                ? 'bg-emerald-600 text-white font-semibold shadow-sm'
-                : 'text-slate-300 hover:text-white hover:bg-slate-800/60'
-            }`}
-          >
-            <LineChart className="w-4 h-4" />
-            <span>Grafik & Tren Harga</span>
-          </button>
-
-          <button
-            onClick={() => setActiveTab('surveyor')}
-            className={`flex items-center space-x-2 px-3.5 py-2 rounded-lg text-xs font-medium whitespace-nowrap transition-all ${
-              activeTab === 'surveyor'
-                ? 'bg-emerald-600 text-white font-semibold shadow-sm'
-                : 'text-slate-300 hover:text-white hover:bg-slate-800/60'
-            }`}
-          >
-            <PlusCircle className="w-4 h-4" />
-            <span>Portal Petugas Lapangan</span>
-          </button>
-
-          {/* User Role Quick Action: Input Commodity */}
-          <button
-            onClick={onOpenCommodityModal}
-            className="flex items-center space-x-1.5 px-3 py-2 rounded-lg text-xs font-medium text-teal-300 hover:text-white hover:bg-teal-950/60 border border-teal-800/50 whitespace-nowrap transition-all"
-          >
-            <Package className="w-4 h-4 text-teal-400" />
-            <span>+ Komoditas Pangan</span>
-          </button>
-
-          {/* Admin Role Quick Action: Manage Markets */}
-          {isAdmin && (
+      {/* Bottom Bar: Tabs & Quick Action Operations */}
+      <div className="bg-slate-950/90 border-t border-slate-800/80 px-4 sm:px-6 lg:px-8">
+        <div className="max-w-7xl mx-auto flex flex-wrap lg:flex-nowrap items-center justify-between gap-2 py-2.5 overflow-x-auto scrollbar-none">
+          {/* Navigation Tabs */}
+          <div className="flex items-center space-x-1 shrink-0">
             <button
-              onClick={onOpenMarketModal}
-              className="flex items-center space-x-1.5 px-3 py-2 rounded-lg text-xs font-medium text-emerald-300 hover:text-white hover:bg-emerald-950/60 border border-emerald-800/50 whitespace-nowrap transition-all"
+              onClick={() => setActiveTab('dashboard')}
+              className={`flex items-center space-x-2 px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-all ${
+                activeTab === 'dashboard'
+                  ? 'bg-emerald-600 text-white font-semibold shadow-sm'
+                  : 'text-slate-300 hover:text-white hover:bg-slate-800/60'
+              }`}
             >
-              <MapPin className="w-4 h-4 text-emerald-400" />
-              <span>Kelola Lokasi Pasar</span>
+              <LayoutDashboard className="w-4 h-4" />
+              <span>Dasbor Pemantauan</span>
             </button>
-          )}
 
-          {/* Admin Role Quick Action: View Activity Log */}
-          {isAdmin && (
             <button
-              onClick={onOpenAuditLogModal}
-              className="flex items-center space-x-1.5 px-3 py-2 rounded-lg text-xs font-medium text-amber-300 hover:text-white hover:bg-amber-950/60 border border-amber-800/50 whitespace-nowrap transition-all"
+              onClick={() => setActiveTab('matrix')}
+              className={`flex items-center space-x-2 px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-all ${
+                activeTab === 'matrix'
+                  ? 'bg-emerald-600 text-white font-semibold shadow-sm'
+                  : 'text-slate-300 hover:text-white hover:bg-slate-800/60'
+              }`}
             >
-              <FileText className="w-4 h-4 text-amber-400" />
-              <span>View Log Aktivitas</span>
+              <Grid className="w-4 h-4" />
+              <span>Matriks Pasar</span>
             </button>
-          )}
 
-          <button
-            onClick={() => setActiveTab('ai')}
-            className={`flex items-center space-x-2 px-3.5 py-2 rounded-lg text-xs font-medium whitespace-nowrap transition-all ${
-              activeTab === 'ai'
-                ? 'bg-gradient-to-r from-purple-600 to-indigo-600 text-white font-semibold shadow-sm'
-                : 'text-purple-300 hover:text-white hover:bg-purple-950/40 border border-purple-800/40'
-            }`}
-          >
-            <Sparkles className="w-4 h-4 text-purple-300" />
-            <span>Analisis AI Gemini</span>
-          </button>
+            <button
+              onClick={() => setActiveTab('trends')}
+              className={`flex items-center space-x-2 px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-all ${
+                activeTab === 'trends'
+                  ? 'bg-emerald-600 text-white font-semibold shadow-sm'
+                  : 'text-slate-300 hover:text-white hover:bg-slate-800/60'
+              }`}
+            >
+              <LineChart className="w-4 h-4" />
+              <span>Grafik & Tren</span>
+            </button>
+
+            <button
+              onClick={() => setActiveTab('surveyor')}
+              className={`flex items-center space-x-2 px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-all ${
+                activeTab === 'surveyor'
+                  ? 'bg-emerald-600 text-white font-semibold shadow-sm'
+                  : 'text-slate-300 hover:text-white hover:bg-slate-800/60'
+              }`}
+            >
+              <PlusCircle className="w-4 h-4" />
+              <span>Portal Lapangan</span>
+            </button>
+
+            <button
+              onClick={() => setActiveTab('ai')}
+              className={`flex items-center space-x-2 px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-all ${
+                activeTab === 'ai'
+                  ? 'bg-gradient-to-r from-purple-600 to-indigo-600 text-white font-semibold shadow-sm'
+                  : 'text-purple-300 hover:text-white hover:bg-purple-950/40 border border-purple-800/40'
+              }`}
+            >
+              <Sparkles className="w-4 h-4 text-purple-300" />
+              <span>Analisis AI</span>
+            </button>
+          </div>
+
+          {/* Separator Line */}
+          <div className="hidden xl:block h-5 w-px bg-slate-800 shrink-0 mx-1"></div>
+
+          {/* Operations & Data Input Actions */}
+          <div className="flex items-center space-x-1.5 shrink-0">
+            {/* Quick Survey Input */}
+            <button
+              onClick={onOpenSurveyModal}
+              className="inline-flex items-center space-x-1.5 px-3 py-1.5 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white text-xs font-semibold rounded-lg shadow-md hover:shadow-emerald-900/30 transition-all active:scale-95 whitespace-nowrap"
+            >
+              <PlusCircle className="w-3.5 h-3.5" />
+              <span>+ Input Survei</span>
+            </button>
+
+            {/* Commodity Input */}
+            <button
+              onClick={onOpenCommodityModal}
+              title="Input Jenis Komoditas Pangan Baru"
+              className="inline-flex items-center space-x-1.5 px-2.5 py-1.5 bg-teal-950/90 hover:bg-teal-900 text-teal-300 border border-teal-700/80 rounded-lg text-xs font-semibold transition-all whitespace-nowrap"
+            >
+              <Tag className="w-3.5 h-3.5 text-teal-400" />
+              <span>+ Komoditas</span>
+            </button>
+
+            {/* Admin Action Buttons */}
+            {isAdmin && (
+              <>
+                <button
+                  onClick={onOpenMarketModal}
+                  title="Kelola Lokasi Target Pasar"
+                  className="inline-flex items-center space-x-1.5 px-2.5 py-1.5 bg-emerald-950/90 hover:bg-emerald-900 text-emerald-300 border border-emerald-700/80 rounded-lg text-xs font-semibold transition-all whitespace-nowrap"
+                >
+                  <Store className="w-3.5 h-3.5 text-emerald-400" />
+                  <span>Lokasi Pasar</span>
+                </button>
+
+                <button
+                  onClick={onOpenAuditLogModal}
+                  title="View Log Aktivitas survei & audit"
+                  className="inline-flex items-center space-x-1.5 px-2.5 py-1.5 bg-amber-950/90 hover:bg-amber-900 text-amber-200 border border-amber-700/80 rounded-lg text-xs font-semibold transition-all whitespace-nowrap"
+                >
+                  <FileText className="w-3.5 h-3.5 text-amber-400" />
+                  <span>Log Aktivitas</span>
+                </button>
+
+                <button
+                  onClick={onOpenUserManagementModal}
+                  title="Kelola Akun Pengguna"
+                  className="inline-flex items-center space-x-1.5 px-2.5 py-1.5 bg-purple-900/80 hover:bg-purple-800 text-purple-200 border border-purple-700/80 rounded-lg text-xs font-semibold transition-all whitespace-nowrap"
+                >
+                  <Users className="w-3.5 h-3.5 text-purple-400" />
+                  <span>Pengguna</span>
+                </button>
+              </>
+            )}
+          </div>
         </div>
       </div>
     </header>

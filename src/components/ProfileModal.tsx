@@ -73,6 +73,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
       const result = await res.json();
       if (result.success && result.data) {
         onUpdateUser(result.data);
+        localStorage.setItem('pantau_harga_user', JSON.stringify(result.data));
         setProfileMsg({ type: 'success', text: 'Data profil berhasil diperbarui!' });
       } else {
         setProfileMsg({ type: 'error', text: result.error || 'Gagal memperbarui profil' });

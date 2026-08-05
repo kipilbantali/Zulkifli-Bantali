@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { motion, AnimatePresence } from 'motion/react';
 import {
   Market,
   Commodity,
@@ -65,18 +66,45 @@ export default function App() {
   // Realtime notification toast
   const [lastUpdatedCommodityId, setLastUpdatedCommodityId] = useState<string | undefined>(undefined);
   const [realtimeToast, setRealtimeToast] = useState<string | null>(null);
+  const [welcomeToast, setWelcomeToast] = useState<string | null>(null);
 
-  // Check current session on startup
+  const handleLoginSuccess = (user: UserProfile) => {
+    setCurrentUser(user);
+    localStorage.setItem('pantau_harga_user', JSON.stringify(user));
+    setShowAuthModal(false);
+    setWelcomeToast(`Selamat datang, ${user.name}! Sesi Anda sebagai ${user.role} aktif.`);
+    setTimeout(() => {
+      setWelcomeToast(null);
+    }, 4500);
+  };
+
+  // Check current session on startup from device local storage
   const checkCurrentSession = async () => {
     try {
-      const res = await fetch('/api/auth/me');
-      const result = await res.json();
-      if (result.success && result.data) {
-        setCurrentUser(result.data);
+      const storedUserRaw = localStorage.getItem('pantau_harga_user');
+      if (storedUserRaw) {
+        const storedUser = JSON.parse(storedUserRaw);
+        if (storedUser && storedUser.id) {
+          const res = await fetch(`/api/auth/me?userId=${encodeURIComponent(storedUser.id)}`, {
+            headers: {
+              'x-user-id': storedUser.id,
+              'x-user-email': storedUser.email || '',
+            },
+          });
+          const result = await res.json();
+          if (result.success && result.data && result.data.isAuthorized) {
+            setCurrentUser(result.data);
+            localStorage.setItem('pantau_harga_user', JSON.stringify(result.data));
+            return;
+          }
+        }
       }
     } catch (e) {
       console.error('Failed to check auth session:', e);
     }
+    // If no valid session stored or user permission was revoked
+    localStorage.removeItem('pantau_harga_user');
+    setCurrentUser(null);
   };
 
   // Fetch initial data
@@ -147,10 +175,15 @@ export default function App() {
   }) => {
     const res = await fetch('/api/surveys', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        ...(currentUser ? { 'x-user-id': currentUser.id, 'x-user-email': currentUser.email } : {}),
+      },
       body: JSON.stringify({
         ...surveyInput,
         surveyorEmail: currentUser?.email || surveyInput.surveyorEmail,
+        surveyorName: currentUser?.name || surveyInput.surveyorName,
+        userId: currentUser?.id,
       }),
     });
     const result = await res.json();
@@ -177,10 +210,14 @@ export default function App() {
   // Logout handler
   const handleLogout = async () => {
     try {
-      await fetch('/api/auth/logout', { method: 'POST' });
+      await fetch('/api/auth/logout', {
+        method: 'POST',
+        headers: currentUser ? { 'x-user-id': currentUser.id } : {},
+      });
     } catch (e) {
       console.error('Logout error:', e);
     }
+    localStorage.removeItem('pantau_harga_user');
     setCurrentUser(null);
   };
 
@@ -243,97 +280,125 @@ export default function App() {
         </div>
       )}
 
+      {/* Login Welcome Toast Banner */}
+      <AnimatePresence>
+        {welcomeToast && (
+          <motion.div
+            initial={{ opacity: 0, y: -20, scale: 0.95 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -20, scale: 0.95 }}
+            transition={{ duration: 0.3, ease: 'easeOut' }}
+            className="fixed top-20 right-5 z-50 bg-slate-900 text-white px-4 py-3 rounded-2xl shadow-2xl border border-emerald-500/80 flex items-center space-x-3"
+          >
+            <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />
+            <div>
+              <span className="text-[10px] text-emerald-300 font-bold uppercase tracking-wider block">
+                Otorisasi Berhasil
+              </span>
+              <span className="text-xs font-semibold">{welcomeToast}</span>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
       {/* Main Content Area */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
-        {/* Quick Live Bar & Controls */}
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between bg-white p-4 rounded-2xl border border-slate-200/80 shadow-sm mb-6 gap-3">
-          <div className="flex items-center space-x-3">
-            <div className="w-2.5 h-2.5 bg-emerald-500 rounded-full animate-ping"></div>
-            <div>
-              <h2 className="text-sm font-bold text-slate-900">
-                Pusat Informasi & Pemantauan Harga Bahan Pokok (HET & HAP)
-              </h2>
-              <p className="text-xs text-slate-500">
-                Data diperbarui secara terpadu oleh Petugas Lapangan di 5 Pasar Utama
-              </p>
+        <AnimatePresence mode="wait">
+          <motion.div
+            key={`${activeTab}-${currentUser?.id || 'guest'}`}
+            initial={{ opacity: 0, y: 16 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -12 }}
+            transition={{ duration: 0.35, ease: [0.16, 1, 0.3, 1] }}
+          >
+            {/* Quick Live Bar & Controls */}
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between bg-white p-4 rounded-2xl border border-slate-200/80 shadow-sm mb-6 gap-3">
+              <div className="flex items-center space-x-3">
+                <div className="w-2.5 h-2.5 bg-emerald-500 rounded-full animate-ping"></div>
+                <div>
+                  <h2 className="text-sm font-bold text-slate-900">
+                    Pusat Informasi & Pemantauan Harga Bahan Pokok (HET & HAP)
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Data diperbarui secara terpadu oleh Petugas Lapangan di 5 Pasar Utama
+                  </p>
+                </div>
+              </div>
             </div>
-          </div>
 
+            {/* Tab 1: Main Dashboard */}
+            {activeTab === 'dashboard' && (
+              <div>
+                <MetricsCards
+                  totalMarkets={markets.length}
+                  summaries={summaries}
+                  onSelectSpike={() => setActiveTab('trends')}
+                  onSelectDrop={() => setActiveTab('trends')}
+                />
 
-        </div>
+                <PriceTable
+                  summaries={summaries}
+                  markets={markets}
+                  surveys={surveys}
+                  onOpenSurveyModal={(cmdId, mktId) => {
+                    setSurveyModalCommodityId(cmdId);
+                    setSurveyModalMarketId(mktId);
+                    setShowSurveyModal(true);
+                  }}
+                  lastUpdatedId={lastUpdatedCommodityId}
+                />
+              </div>
+            )}
 
-        {/* Tab 1: Main Dashboard */}
-        {activeTab === 'dashboard' && (
-          <div>
-            <MetricsCards
-              totalMarkets={markets.length}
-              summaries={summaries}
-              onSelectSpike={() => setActiveTab('trends')}
-              onSelectDrop={() => setActiveTab('trends')}
-            />
+            {/* Tab 2: Cross-Market Matrix */}
+            {activeTab === 'matrix' && (
+              <PriceMatrix
+                matrixRows={matrixRows}
+                markets={markets}
+                onOpenSurveyModal={(cmdId, mktId) => {
+                  setSurveyModalCommodityId(cmdId);
+                  setSurveyModalMarketId(mktId);
+                  setShowSurveyModal(true);
+                }}
+              />
+            )}
 
-            <PriceTable
-              summaries={summaries}
-              markets={markets}
-              surveys={surveys}
-              onOpenSurveyModal={(cmdId, mktId) => {
-                setSurveyModalCommodityId(cmdId);
-                setSurveyModalMarketId(mktId);
-                setShowSurveyModal(true);
-              }}
-              lastUpdatedId={lastUpdatedCommodityId}
-            />
-          </div>
-        )}
+            {/* Tab 3: Price Charts & Trends */}
+            {activeTab === 'trends' && <PriceCharts trendData={trendData} summaries={summaries} />}
 
-        {/* Tab 2: Cross-Market Matrix */}
-        {activeTab === 'matrix' && (
-          <PriceMatrix
-            matrixRows={matrixRows}
-            markets={markets}
-            onOpenSurveyModal={(cmdId, mktId) => {
-              setSurveyModalCommodityId(cmdId);
-              setSurveyModalMarketId(mktId);
-              setShowSurveyModal(true);
-            }}
-          />
-        )}
+            {/* Tab 4: Surveyor Mobile Portal */}
+            {activeTab === 'surveyor' && (
+              <SurveyorPortal
+                markets={markets}
+                commodities={commodities}
+                currentUser={currentUser}
+                initialCommodityId={surveyModalCommodityId}
+                initialMarketId={surveyModalMarketId}
+                onSubmitSurvey={handleSurveySubmit}
+                onOpenAuthModal={() => setShowAuthModal(true)}
+              />
+            )}
 
-        {/* Tab 3: Price Charts & Trends */}
-        {activeTab === 'trends' && <PriceCharts trendData={trendData} summaries={summaries} />}
+            {/* Tab 5: Gemini AI Analysis */}
+            {activeTab === 'ai' && (
+              <AiAnalysisModal analysis={aiAnalysis} onRefreshAi={handleRunAiAnalysis} />
+            )}
 
-        {/* Tab 4: Surveyor Mobile Portal */}
-        {activeTab === 'surveyor' && (
-          <SurveyorPortal
-            markets={markets}
-            commodities={commodities}
-            currentUser={currentUser}
-            initialCommodityId={surveyModalCommodityId}
-            initialMarketId={surveyModalMarketId}
-            onSubmitSurvey={handleSurveySubmit}
-            onOpenAuthModal={() => setShowAuthModal(true)}
-          />
-        )}
-
-        {/* Tab 5: Gemini AI Analysis */}
-        {activeTab === 'ai' && (
-          <AiAnalysisModal analysis={aiAnalysis} onRefreshAi={handleRunAiAnalysis} />
-        )}
-
-        {/* Tab 6: Supabase SQL Script */}
-        {activeTab === 'sql' && <SqlSchemaViewer />}
+            {/* Tab 6: Supabase SQL Script */}
+            {activeTab === 'sql' && <SqlSchemaViewer />}
+          </motion.div>
+        </AnimatePresence>
       </main>
 
-      {/* Auth Modal */}
-      {showAuthModal && (
-        <AuthModal
-          onLoginSuccess={(user) => {
-            setCurrentUser(user);
-            setShowAuthModal(false);
-          }}
-          onClose={() => setShowAuthModal(false)}
-        />
-      )}
+      {/* Auth Modal with AnimatePresence */}
+      <AnimatePresence>
+        {showAuthModal && (
+          <AuthModal
+            onLoginSuccess={handleLoginSuccess}
+            onClose={() => setShowAuthModal(false)}
+          />
+        )}
+      </AnimatePresence>
 
       {/* Admin User Management Modal */}
       {showUserManagementModal && currentUser && (

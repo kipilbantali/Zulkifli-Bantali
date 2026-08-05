@@ -83,13 +83,17 @@ export const MarketManagementModal: React.FC<MarketManagementModalProps> = ({
 
       const res = await fetch(url, {
         method,
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(currentUser ? { 'x-user-id': currentUser.id, 'x-user-email': currentUser.email } : {}),
+        },
         body: JSON.stringify({
           name: name.trim(),
           district: district.trim(),
           address: address.trim(),
           latitude: parseFloat(latitude) || -7.6298,
           longitude: parseFloat(longitude) || 111.5239,
+          userId: currentUser?.id,
         }),
       });
 
@@ -124,7 +128,10 @@ export const MarketManagementModal: React.FC<MarketManagementModalProps> = ({
     setErrorMsg(null);
 
     try {
-      const res = await fetch(`/api/markets/${mkt.id}`, { method: 'DELETE' });
+      const res = await fetch(`/api/markets/${mkt.id}`, {
+        method: 'DELETE',
+        headers: currentUser ? { 'x-user-id': currentUser.id, 'x-user-email': currentUser.email } : {},
+      });
       const data = await res.json();
       if (!data.success) {
         throw new Error(data.error || 'Gagal menghapus pasar');

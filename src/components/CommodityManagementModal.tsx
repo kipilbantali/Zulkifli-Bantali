@@ -96,7 +96,10 @@ export const CommodityManagementModal: React.FC<CommodityManagementModalProps> =
 
       const res = await fetch(url, {
         method,
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(currentUser ? { 'x-user-id': currentUser.id, 'x-user-email': currentUser.email } : {}),
+        },
         body: JSON.stringify({
           name: name.trim(),
           category,
@@ -104,6 +107,7 @@ export const CommodityManagementModal: React.FC<CommodityManagementModalProps> =
           minPriceThreshold: minNum,
           maxPriceThreshold: maxNum,
           basePrice: baseNum,
+          userId: currentUser?.id,
         }),
       });
 
@@ -138,7 +142,10 @@ export const CommodityManagementModal: React.FC<CommodityManagementModalProps> =
     setErrorMsg(null);
 
     try {
-      const res = await fetch(`/api/commodities/${cmd.id}`, { method: 'DELETE' });
+      const res = await fetch(`/api/commodities/${cmd.id}`, {
+        method: 'DELETE',
+        headers: currentUser ? { 'x-user-id': currentUser.id, 'x-user-email': currentUser.email } : {},
+      });
       const data = await res.json();
       if (!data.success) {
         throw new Error(data.error || 'Gagal menghapus komoditas');

@@ -33,7 +33,26 @@ let surveysState: PriceSurvey[] = generateSeedSurveys();
 let trendHistoryState: TrendDataPoint[] = generateTrendHistory();
 let usersState = [...INITIAL_USERS];
 let auditLogsState: AuditLog[] = [...INITIAL_AUDIT_LOGS];
-let currentUserSession: any = null;
+// Helper to resolve request actor dynamically per device / request header
+function getActorFromReq(req: Request) {
+  const userId = (req.headers['x-user-id'] as string) || (req.query?.userId as string) || req.body?.userId;
+  const userEmail = (req.headers['x-user-email'] as string) || (req.query?.userEmail as string) || req.body?.userEmail || req.body?.surveyorEmail;
+  if (userId) {
+    const found = usersState.find((u) => u.id === userId);
+    if (found) {
+      const { password, ...withoutPassword } = found;
+      return withoutPassword;
+    }
+  }
+  if (userEmail) {
+    const found = usersState.find((u) => u.email.toLowerCase() === userEmail.trim().toLowerCase());
+    if (found) {
+      const { password, ...withoutPassword } = found;
+      return withoutPassword;
+    }
+  }
+  return null;
+}
 
 
 // EventEmitter or SSE clients array for live real-time price broadcast
@@ -202,11 +221,11 @@ app.get('/api/stream', (req: Request, res: Response) => {
 
 // Authentication Endpoints
 app.get('/api/auth/me', (req: Request, res: Response) => {
-  res.json({ success: true, data: currentUserSession });
+  const actor = getActorFromReq(req);
+  res.json({ success: true, data: actor });
 });
 
 app.post('/api/auth/logout', (req: Request, res: Response) => {
-  currentUserSession = null;
   res.json({ success: true, message: 'Berhasil keluar' });
 });
 
@@ -233,7 +252,6 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
   }
 
   const { password: _, ...userWithoutPassword } = user;
-  currentUserSession = userWithoutPassword;
 
   // Record login audit log
   const loginAuditLog: AuditLog = {
@@ -274,7 +292,6 @@ app.put('/api/profile/update', (req: Request, res: Response) => {
   }
 
   const { password: _, ...userWithoutPassword } = usersState[userIdx];
-  currentUserSession = userWithoutPassword;
 
   // Record Audit Log
   const auditLog: AuditLog = {
@@ -401,19 +418,16 @@ app.put('/api/users/:id/authorize', (req: Request, res: Response) => {
   }
 
   const { password: _, ...userWithoutPassword } = usersState[userIndex];
-  if (currentUserSession && currentUserSession.id === id) {
-    currentUserSession = userWithoutPassword;
-  }
-
   // Record audit log for permission update
-  const adminName = currentUserSession?.name || 'Admin';
-  const adminEmail = currentUserSession?.email || 'admin@pantauharga.go.id';
-  const adminRole = currentUserSession?.role || 'ADMIN_1';
+  const actor = getActorFromReq(req);
+  const adminName = actor?.name || 'Admin';
+  const adminEmail = actor?.email || 'admin@pantauharga.go.id';
+  const adminRole = actor?.role || 'ADMIN_1';
   const statusTxt = userWithoutPassword.isAuthorized ? 'MEMBERIKAN IZIN' : 'MEMBEKUKAN IZIN';
 
   const permAuditLog: AuditLog = {
     id: `log-${Date.now()}`,
-    userId: currentUserSession?.id,
+    userId: actor?.id,
     userEmail: adminEmail,
     userName: adminName,
     userRole: adminRole,
@@ -472,12 +486,13 @@ app.post('/api/markets', (req: Request, res: Response) => {
   marketsState.push(newMarket);
 
   // Audit log entry
-  const actorName = currentUserSession?.name || 'Admin';
-  const actorEmail = currentUserSession?.email || 'admin@pantauharga.go.id';
-  const actorRole = currentUserSession?.role || 'ADMIN_1';
+  const actor = getActorFromReq(req);
+  const actorName = actor?.name || 'Admin';
+  const actorEmail = actor?.email || 'admin@pantauharga.go.id';
+  const actorRole = actor?.role || 'ADMIN_1';
   const marketAuditLog: AuditLog = {
     id: `log-${Date.now()}`,
-    userId: currentUserSession?.id,
+    userId: actor?.id,
     userEmail: actorEmail,
     userName: actorName,
     userRole: actorRole,
@@ -517,22 +532,23 @@ app.put('/api/markets/:id', (req: Request, res: Response) => {
   marketsState[marketIndex] = updatedMarket;
 
   // Audit log entry
-  const actorName = currentUserSession?.name || 'Admin';
-  const actorEmail = currentUserSession?.email || 'admin@pantauharga.go.id';
-  const actorRole = currentUserSession?.role || 'ADMIN_1';
-  const marketAuditLog: AuditLog = {
+  const actorPut = getActorFromReq(req);
+  const actorNamePut = actorPut?.name || 'Admin';
+  const actorEmailPut = actorPut?.email || 'admin@pantauharga.go.id';
+  const actorRolePut = actorPut?.role || 'ADMIN_1';
+  const marketAuditLogPut: AuditLog = {
     id: `log-${Date.now()}`,
-    userId: currentUserSession?.id,
-    userEmail: actorEmail,
-    userName: actorName,
-    userRole: actorRole,
+    userId: actorPut?.id,
+    userEmail: actorEmailPut,
+    userName: actorNamePut,
+    userRole: actorRolePut,
     actionType: 'UPDATE_USER_PERMISSIONS',
-    actionDetails: `${actorName} (${actorRole}) memperbarui data lokasi pasar: ${updatedMarket.name} (${updatedMarket.district})`,
+    actionDetails: `${actorNamePut} (${actorRolePut}) memperbarui data lokasi pasar: ${updatedMarket.name} (${updatedMarket.district})`,
     targetMarket: updatedMarket.name,
     ipAddress: (req.headers['x-forwarded-for'] as string) || req.socket.remoteAddress || '127.0.0.1',
     createdAt: new Date().toISOString(),
   };
-  auditLogsState.unshift(marketAuditLog);
+  auditLogsState.unshift(marketAuditLogPut);
 
   broadcastRealtimeUpdate('UPDATE_MARKET', updatedMarket);
   res.json({ success: true, data: updatedMarket });
@@ -550,22 +566,23 @@ app.delete('/api/markets/:id', (req: Request, res: Response) => {
   marketsState = marketsState.filter((m) => m.id !== id);
 
   // Audit log entry
-  const actorName = currentUserSession?.name || 'Admin';
-  const actorEmail = currentUserSession?.email || 'admin@pantauharga.go.id';
-  const actorRole = currentUserSession?.role || 'ADMIN_1';
-  const marketAuditLog: AuditLog = {
+  const actorDel = getActorFromReq(req);
+  const actorNameDel = actorDel?.name || 'Admin';
+  const actorEmailDel = actorDel?.email || 'admin@pantauharga.go.id';
+  const actorRoleDel = actorDel?.role || 'ADMIN_1';
+  const marketAuditLogDel: AuditLog = {
     id: `log-${Date.now()}`,
-    userId: currentUserSession?.id,
-    userEmail: actorEmail,
-    userName: actorName,
-    userRole: actorRole,
+    userId: actorDel?.id,
+    userEmail: actorEmailDel,
+    userName: actorNameDel,
+    userRole: actorRoleDel,
     actionType: 'UPDATE_USER_PERMISSIONS',
-    actionDetails: `${actorName} (${actorRole}) menghapus lokasi target pasar: ${marketToDelete.name} (${marketToDelete.district})`,
+    actionDetails: `${actorNameDel} (${actorRoleDel}) menghapus lokasi target pasar: ${marketToDelete.name} (${marketToDelete.district})`,
     targetMarket: marketToDelete.name,
     ipAddress: (req.headers['x-forwarded-for'] as string) || req.socket.remoteAddress || '127.0.0.1',
     createdAt: new Date().toISOString(),
   };
-  auditLogsState.unshift(marketAuditLog);
+  auditLogsState.unshift(marketAuditLogDel);
 
   res.json({ success: true, message: 'Lokasi pasar berhasil dihapus' });
 });
@@ -595,12 +612,13 @@ app.post('/api/commodities', (req: Request, res: Response) => {
   commoditiesState.push(newCommodity);
 
   // Audit log entry
-  const actorName = currentUserSession?.name || 'Petugas Lapangan';
-  const actorEmail = currentUserSession?.email || 'petugas@pantauharga.go.id';
-  const actorRole = currentUserSession?.role || 'PETUGAS';
+  const actor = getActorFromReq(req);
+  const actorName = actor?.name || 'Petugas Lapangan';
+  const actorEmail = actor?.email || 'petugas@pantauharga.go.id';
+  const actorRole = actor?.role || 'PETUGAS';
   const cmdAuditLog: AuditLog = {
     id: `log-${Date.now()}`,
-    userId: currentUserSession?.id,
+    userId: actor?.id,
     userEmail: actorEmail,
     userName: actorName,
     userRole: actorRole,
@@ -642,23 +660,24 @@ app.put('/api/commodities/:id', (req: Request, res: Response) => {
   commoditiesState[cmdIndex] = updatedCmd;
 
   // Audit log entry
-  const actorName = currentUserSession?.name || 'Petugas Lapangan';
-  const actorEmail = currentUserSession?.email || 'petugas@pantauharga.go.id';
-  const actorRole = currentUserSession?.role || 'PETUGAS';
-  const cmdAuditLog: AuditLog = {
+  const actorPut = getActorFromReq(req);
+  const actorNamePut = actorPut?.name || 'Petugas Lapangan';
+  const actorEmailPut = actorPut?.email || 'petugas@pantauharga.go.id';
+  const actorRolePut = actorPut?.role || 'PETUGAS';
+  const cmdAuditLogPut: AuditLog = {
     id: `log-${Date.now()}`,
-    userId: currentUserSession?.id,
-    userEmail: actorEmail,
-    userName: actorName,
-    userRole: actorRole,
+    userId: actorPut?.id,
+    userEmail: actorEmailPut,
+    userName: actorNamePut,
+    userRole: actorRolePut,
     actionType: 'UPDATE_PRICE',
-    actionDetails: `${actorName} (${actorRole}) memperbarui data komoditas pangan: ${updatedCmd.name} (${updatedCmd.category})`,
+    actionDetails: `${actorNamePut} (${actorRolePut}) memperbarui data komoditas pangan: ${updatedCmd.name} (${updatedCmd.category})`,
     targetCommodity: updatedCmd.name,
     priceRecorded: updatedCmd.basePrice,
     ipAddress: (req.headers['x-forwarded-for'] as string) || req.socket.remoteAddress || '127.0.0.1',
     createdAt: new Date().toISOString(),
   };
-  auditLogsState.unshift(cmdAuditLog);
+  auditLogsState.unshift(cmdAuditLogPut);
 
   broadcastRealtimeUpdate('UPDATE_COMMODITY', updatedCmd);
   res.json({ success: true, data: updatedCmd });
@@ -676,22 +695,23 @@ app.delete('/api/commodities/:id', (req: Request, res: Response) => {
   commoditiesState = commoditiesState.filter((c) => c.id !== id);
 
   // Audit log entry
-  const actorName = currentUserSession?.name || 'Petugas Lapangan';
-  const actorEmail = currentUserSession?.email || 'petugas@pantauharga.go.id';
-  const actorRole = currentUserSession?.role || 'PETUGAS';
-  const cmdAuditLog: AuditLog = {
+  const actorDel = getActorFromReq(req);
+  const actorNameDel = actorDel?.name || 'Petugas Lapangan';
+  const actorEmailDel = actorDel?.email || 'petugas@pantauharga.go.id';
+  const actorRoleDel = actorDel?.role || 'PETUGAS';
+  const cmdAuditLogDel: AuditLog = {
     id: `log-${Date.now()}`,
-    userId: currentUserSession?.id,
-    userEmail: actorEmail,
-    userName: actorName,
-    userRole: actorRole,
+    userId: actorDel?.id,
+    userEmail: actorEmailDel,
+    userName: actorNameDel,
+    userRole: actorRoleDel,
     actionType: 'UPDATE_PRICE',
-    actionDetails: `${actorName} (${actorRole}) menghapus komoditas pangan: ${cmdToDelete.name}`,
+    actionDetails: `${actorNameDel} (${actorRoleDel}) menghapus komoditas pangan: ${cmdToDelete.name}`,
     targetCommodity: cmdToDelete.name,
     ipAddress: (req.headers['x-forwarded-for'] as string) || req.socket.remoteAddress || '127.0.0.1',
     createdAt: new Date().toISOString(),
   };
-  auditLogsState.unshift(cmdAuditLog);
+  auditLogsState.unshift(cmdAuditLogDel);
 
   res.json({ success: true, message: 'Komoditas pangan berhasil dihapus' });
 });
@@ -759,12 +779,13 @@ app.post('/api/surveys', (req: Request, res: Response) => {
   surveysState = [newSurvey, ...surveysState.filter((s) => !(s.marketId === marketId && s.commodityId === commodityId))];
 
   // Record audit log entry for survey input/price update
+  const surveyActor = getActorFromReq(req);
   const surveyAuditLog: AuditLog = {
     id: `log-${Date.now()}`,
-    userId: currentUserSession?.id || 'usr-surveyor-active',
-    userEmail: surveyorEmail || currentUserSession?.email || 'budi.santoso@pantauharga.go.id',
-    userName: surveyorName || currentUserSession?.name || 'Petugas Lapangan',
-    userRole: currentUserSession?.role || 'PETUGAS',
+    userId: surveyActor?.id || 'usr-surveyor-active',
+    userEmail: surveyorEmail || surveyActor?.email || 'budi.santoso@pantauharga.go.id',
+    userName: surveyorName || surveyActor?.name || 'Petugas Lapangan',
+    userRole: surveyActor?.role || 'PETUGAS',
     actionType: existingSurvey ? 'UPDATE_PRICE' : 'INPUT_SURVEY',
     actionDetails: `Petugas ${surveyorName || 'Lapangan'} ${existingSurvey ? 'memperbarui' : 'menginput'} harga ${commodity.name} sebesar Rp ${numericPrice.toLocaleString('id-ID')}/${commodity.unit} di ${market.name} (Stok: ${stockStatus || 'Cukup'})`,
     targetMarket: market.name,
