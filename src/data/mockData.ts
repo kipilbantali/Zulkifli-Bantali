@@ -353,6 +353,7 @@ export const SUPABASE_SQL_SCRIPT = `-- =========================================
 CREATE TABLE IF NOT EXISTS public.user_profiles (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   email VARCHAR(150) UNIQUE NOT NULL,
+  password VARCHAR(255) DEFAULT 'admin123', -- Kolom Kata Sandi Pengguna
   name VARCHAR(100) NOT NULL,
   nip VARCHAR(30),
   assigned_district VARCHAR(100),
@@ -360,6 +361,9 @@ CREATE TABLE IF NOT EXISTS public.user_profiles (
   is_authorized BOOLEAN DEFAULT FALSE, -- Hanya pengguna yang disetujui Admin 1 / Admin 2 yang bisa input survei
   created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
+
+-- Migrasi jika tabel user_profiles sudah dibuat sebelumnya di Supabase
+ALTER TABLE public.user_profiles ADD COLUMN IF NOT EXISTS password VARCHAR(255) DEFAULT 'admin123';
 
 -- 2. Tabel Pasar (markets)
 CREATE TABLE IF NOT EXISTS public.markets (
@@ -496,13 +500,13 @@ FOR ALL USING (
 );
 
 -- 9. SEED DATA AWAL PENGGUNA (Admin 1, Admin 2 & Petugas)
-INSERT INTO public.user_profiles (email, name, nip, assigned_district, role, is_authorized) VALUES
-('admin1@pantauharga.go.id', 'Bambang S. (Admin 1 Utama)', '197508121998031001', 'Kabupaten Pusat', 'ADMIN_1', TRUE),
-('admin2@pantauharga.go.id', 'Siti R. (Admin 2 Pengawas)', '198004152003122002', 'Kabupaten Pusat', 'ADMIN_2', TRUE),
-('budi.santoso@pantauharga.go.id', 'Budi Santoso', '198501122010011001', 'Kecamatan Kota', 'PETUGAS', TRUE),
-('dewi.lestari@pantauharga.go.id', 'Dewi Lestari', '198903152014022003', 'Kecamatan Wonoasri', 'PETUGAS', TRUE),
-('ahmad.fauzi@pantauharga.go.id', 'Ahmad Fauzi', '199107222016031002', 'Kecamatan Dolopo', 'PETUGAS', FALSE)
-ON CONFLICT (email) DO NOTHING;
+INSERT INTO public.user_profiles (email, password, name, nip, assigned_district, role, is_authorized) VALUES
+('admin1@pantauharga.go.id', 'admin123', 'Bambang S. (Admin 1 Utama)', '197508121998031001', 'Kabupaten Pusat', 'ADMIN_1', TRUE),
+('admin2@pantauharga.go.id', 'admin123', 'Siti R. (Admin 2 Pengawas)', '198004152003122002', 'Kabupaten Pusat', 'ADMIN_2', TRUE),
+('budi.santoso@pantauharga.go.id', 'admin123', 'Budi Santoso', '198501122010011001', 'Kecamatan Kota', 'PETUGAS', TRUE),
+('dewi.lestari@pantauharga.go.id', 'admin123', 'Dewi Lestari', '198903152014022003', 'Kecamatan Wonoasri', 'PETUGAS', TRUE),
+('ahmad.fauzi@pantauharga.go.id', 'admin123', 'Ahmad Fauzi', '199107222016031002', 'Kecamatan Dolopo', 'PETUGAS', FALSE)
+ON CONFLICT (email) DO UPDATE SET password = EXCLUDED.password;
 
 -- 10. SEED DATA AWAL PASAR
 INSERT INTO public.markets (name, district, address, latitude, longitude) VALUES

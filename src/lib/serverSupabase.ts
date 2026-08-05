@@ -225,6 +225,7 @@ export async function dbInsertUser(usr: UserProfile): Promise<UserProfile | null
   try {
     const payload: any = {
       email: usr.email,
+      password: usr.password || 'admin123',
       name: usr.name,
       nip: usr.nip,
       assigned_district: usr.assignedDistrict || usr.workLocation,
@@ -242,7 +243,7 @@ export async function dbInsertUser(usr: UserProfile): Promise<UserProfile | null
     return {
       id: data.id,
       email: data.email,
-      password: usr.password,
+      password: data.password || usr.password || 'admin123',
       name: data.name,
       nip: data.nip || '',
       assignedDistrict: data.assigned_district || 'Kabupaten Pusat',
@@ -261,6 +262,7 @@ export async function dbUpdateUser(id: string, updates: any): Promise<boolean> {
   try {
     const payload: any = {};
     if (updates.name) payload.name = updates.name;
+    if (updates.password) payload.password = updates.password;
     if (updates.nip !== undefined) payload.nip = updates.nip;
     if (updates.assignedDistrict || updates.workLocation) {
       payload.assigned_district = updates.assignedDistrict || updates.workLocation;
