@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { Commodity, Market, UserProfile } from '../types';
 import {
   PlusCircle,
@@ -11,8 +11,13 @@ import {
   DollarSign,
   Upload,
   ShieldAlert,
+  ShieldCheck,
   LogIn,
   KeyRound,
+  Calendar,
+  Search,
+  ChevronDown,
+  X,
 } from 'lucide-react';
 
 interface SurveyorPortalProps {
@@ -30,6 +35,7 @@ interface SurveyorPortalProps {
     photoUrl?: string;
     stockStatus: 'Melimpah' | 'Cukup' | 'Terbatas' | 'Langka';
     notes?: string;
+    surveyDate?: string;
   }) => Promise<void>;
   onOpenAuthModal: () => void;
   onClose?: () => void;
@@ -47,27 +53,46 @@ export const SurveyorPortal: React.FC<SurveyorPortalProps> = ({
 }) => {
   const [selectedMarketId, setSelectedMarketId] = useState<string>(initialMarketId || markets[0]?.id || '');
   const [selectedCommodityId, setSelectedCommodityId] = useState<string>(initialCommodityId || commodities[0]?.id || '');
+  const [surveyDate, setSurveyDate] = useState<string>(new Date().toISOString().split('T')[0]);
   const [priceInput, setPriceInput] = useState<string>('');
   const [stockStatus, setStockStatus] = useState<'Melimpah' | 'Cukup' | 'Terbatas' | 'Langka'>('Cukup');
   const [notes, setNotes] = useState<string>('');
   const [photoPreview, setPhotoPreview] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [successBanner, setSuccessBanner] = useState<string | null>(null);
+  const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [thresholdWarning, setThresholdWarning] = useState<string | null>(null);
+
+  // Custom searchable select states
+  const [commoditySearch, setCommoditySearch] = useState<string>('');
+  const [isDropdownOpen, setIsDropdownOpen] = useState<boolean>(false);
+  const dropdownRef = useRef<HTMLDivElement>(null);
 
   const currentCommodity = commodities.find((c) => c.id === selectedCommodityId);
   const currentMarket = markets.find((m) => m.id === selectedMarketId);
 
-  // If user is not logged in or not authorized
-  const isAuthorized = currentUser && currentUser.isAuthorized;
+  // Close dropdown on click outside
+  useEffect(() => {
+    const handleClickOutside = (event: MouseEvent) => {
+      if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
+        setIsDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+    };
+  }, []);
 
-  // Handle price input change with instant threshold checking
-  const handlePriceChange = (value: string) => {
-    // Only allow numbers
-    const cleanNum = value.replace(/\D/g, '');
-    setPriceInput(cleanNum);
+  // Filtered commodities based on search term
+  const filteredCommodities = commodities.filter((c) =>
+    c.name.toLowerCase().includes(commoditySearch.toLowerCase()) ||
+    c.category.toLowerCase().includes(commoditySearch.toLowerCase())
+  );
 
-    const numValue = Number(cleanNum);
+  // Recalculate warning instantly when commodity, price, or data list changes
+  useEffect(() => {
+    const numValue = Number(priceInput);
     if (currentCommodity && numValue > 0) {
       if (numValue > currentCommodity.maxPriceThreshold) {
         setThresholdWarning(
@@ -83,6 +108,25 @@ export const SurveyorPortal: React.FC<SurveyorPortalProps> = ({
     } else {
       setThresholdWarning(null);
     }
+  }, [priceInput, selectedCommodityId, commodities]);
+
+  // Check if current user is an Admin
+  const isAdmin = Boolean(
+    currentUser &&
+      (currentUser.role === 'ADMIN_1' ||
+        currentUser.role === 'ADMIN_2' ||
+        currentUser.role === 'ADMIN_3' ||
+        currentUser.role.startsWith('ADMIN'))
+  );
+
+  // If user is not logged in or not authorized (Admin is not authorized to submit survey)
+  const isAuthorized = Boolean(currentUser && currentUser.isAuthorized && !isAdmin);
+
+  // Handle price input change
+  const handlePriceChange = (value: string) => {
+    // Only allow numbers
+    const cleanNum = value.replace(/\D/g, '');
+    setPriceInput(cleanNum);
   };
 
   // Mock photo selection
@@ -106,12 +150,14 @@ export const SurveyorPortal: React.FC<SurveyorPortalProps> = ({
     }
 
     if (!selectedMarketId || !selectedCommodityId || !priceInput) {
-      alert('Mohon lengkapi data pasar, komoditas, dan nominal harga survei.');
+      setErrorBanner('Mohon lengkapi data pasar, komoditas, dan nominal harga survei.');
+      setTimeout(() => setErrorBanner(null), 5000);
       return;
     }
 
     setIsSubmitting(true);
     setSuccessBanner(null);
+    setErrorBanner(null);
 
     try {
       await onSubmitSurvey({
@@ -123,10 +169,11 @@ export const SurveyorPortal: React.FC<SurveyorPortalProps> = ({
         photoUrl: photoPreview || undefined,
         stockStatus,
         notes,
+        surveyDate,
       });
 
       setSuccessBanner(
-        `Berhasil! Hasil survei ${currentCommodity?.name} di ${currentMarket?.name} telah disiarkan ke Dasbor Real-time.`
+        `Berhasil! Hasil survei ${currentCommodity?.name} di ${currentMarket?.name} telah diajukan dan sedang menunggu persetujuan (ACC) Admin.`
       );
       setPriceInput('');
       setPhotoPreview(null);
@@ -137,7 +184,8 @@ export const SurveyorPortal: React.FC<SurveyorPortalProps> = ({
         if (onClose) onClose();
       }, 2500);
     } catch (err: any) {
-      alert('Gagal menyimpan hasil survei: ' + err.message);
+      setErrorBanner('Gagal menyimpan hasil survei: ' + err.message);
+      setTimeout(() => setErrorBanner(null), 6000);
     } finally {
       setIsSubmitting(false);
     }
@@ -165,8 +213,35 @@ export const SurveyorPortal: React.FC<SurveyorPortalProps> = ({
         )}
       </div>
 
-      {/* Unauthorized Public Warning Box */}
-      {!isAuthorized ? (
+      {/* Admin Restriction Box */}
+      {isAdmin ? (
+        <div className="p-6 bg-blue-50/90 border border-blue-200 rounded-2xl text-center space-y-4">
+          <div className="p-3 bg-blue-100 text-blue-800 rounded-full w-12 h-12 mx-auto flex items-center justify-center">
+            <ShieldCheck className="w-6 h-6 text-blue-600" />
+          </div>
+
+          <div>
+            <h4 className="text-sm font-bold text-blue-950">
+              Input Survei Dikhususkan Untuk Role User (Petugas Lapangan)
+            </h4>
+            <p className="text-xs text-blue-900 mt-2 max-w-md mx-auto leading-relaxed">
+              Anda terautentikasi sebagai <strong className="font-semibold">{currentUser?.name} ({currentUser?.role})</strong>.
+              Sesuai dengan pembagian tugas sistem, penginputan data survei harga lapangan dilakukan oleh <strong className="font-semibold">User (Petugas Lapangan)</strong>. Role Admin bertugas untuk pengawasan, verifikasi akun, dan pengelolaan pasar.
+            </p>
+          </div>
+
+          {onClose && (
+            <div className="pt-2">
+              <button
+                onClick={onClose}
+                className="px-5 py-2.5 bg-slate-800 hover:bg-slate-700 text-white text-xs font-bold rounded-xl shadow-md transition-all"
+              >
+                Tutup Panel
+              </button>
+            </div>
+          )}
+        </div>
+      ) : !isAuthorized ? (
         <div className="p-6 bg-amber-50/90 border border-amber-300 rounded-2xl text-center space-y-4">
           <div className="p-3 bg-amber-100 text-amber-800 rounded-full w-12 h-12 mx-auto flex items-center justify-center">
             <ShieldAlert className="w-6 h-6" />
@@ -198,6 +273,14 @@ export const SurveyorPortal: React.FC<SurveyorPortalProps> = ({
             <div className="mb-5 p-4 bg-emerald-50 border border-emerald-300 rounded-xl text-emerald-800 text-xs font-semibold flex items-center space-x-2 animate-bounce">
               <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
               <span>{successBanner}</span>
+            </div>
+          )}
+
+          {/* Error Notification Banner */}
+          {errorBanner && (
+            <div className="mb-5 p-4 bg-rose-50 border border-rose-300 rounded-xl text-rose-800 text-xs font-semibold flex items-center space-x-2">
+              <AlertTriangle className="w-5 h-5 text-rose-600 shrink-0" />
+              <span>{errorBanner}</span>
             </div>
           )}
 
@@ -235,23 +318,90 @@ export const SurveyorPortal: React.FC<SurveyorPortalProps> = ({
               </select>
             </div>
 
-            {/* Select Commodity */}
-            <div>
+            {/* Select Commodity (Searchable Dropdown/Combobox) */}
+            <div className="relative" ref={dropdownRef}>
               <label className="block font-bold text-slate-800 mb-1 flex items-center space-x-1">
                 <ShoppingBag className="w-3.5 h-3.5 text-slate-500" />
-                <span>Jenis Komoditas Pangan:</span>
+                <span>Jenis Komoditas Pangan (Cari/Ketik):</span>
               </label>
-              <select
-                value={selectedCommodityId}
-                onChange={(e) => setSelectedCommodityId(e.target.value)}
-                className="w-full p-2.5 bg-white border border-slate-300 rounded-xl font-medium text-slate-900 focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
-              >
-                {commodities.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name} ({c.category}) — [{c.unit}]
-                  </option>
-                ))}
-              </select>
+
+              <div className="relative">
+                <div className="absolute inset-y-0 left-3 flex items-center pointer-events-none">
+                  <Search className="h-4 w-4 text-slate-400" />
+                </div>
+                <input
+                  type="text"
+                  placeholder="Ketik kata kunci untuk mencari komoditas... (misal: Cabai, Beras)"
+                  value={isDropdownOpen ? commoditySearch : (currentCommodity ? `${currentCommodity.name} (${currentCommodity.category}) — [${currentCommodity.unit}]` : '')}
+                  onChange={(e) => {
+                    setCommoditySearch(e.target.value);
+                    setIsDropdownOpen(true);
+                  }}
+                  onFocus={() => {
+                    setCommoditySearch('');
+                    setIsDropdownOpen(true);
+                  }}
+                  className="w-full pl-9 pr-10 p-2.5 bg-white border border-slate-300 rounded-xl font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 text-xs"
+                />
+                <div className="absolute inset-y-0 right-0 pr-2.5 flex items-center space-x-1">
+                  {isDropdownOpen && commoditySearch && (
+                    <button
+                      type="button"
+                      onClick={() => setCommoditySearch('')}
+                      className="text-slate-400 hover:text-slate-600 p-1"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setIsDropdownOpen(!isDropdownOpen)}
+                    className="text-slate-400 hover:text-slate-600 p-1"
+                  >
+                    <ChevronDown className={`h-3.5 w-3.5 transition-transform duration-200 ${isDropdownOpen ? 'rotate-180' : ''}`} />
+                  </button>
+                </div>
+              </div>
+
+              {/* Dropdown list overlay */}
+              {isDropdownOpen && (
+                <div className="absolute z-30 mt-1 w-full max-h-56 overflow-y-auto bg-white border border-slate-200 rounded-xl shadow-lg divide-y divide-slate-100 animate-in fade-in duration-100">
+                  {filteredCommodities.length === 0 ? (
+                    <div className="p-3 text-center text-[11px] text-slate-500 italic">
+                      Komoditas tidak ditemukan
+                    </div>
+                  ) : (
+                    filteredCommodities.map((c) => {
+                      const isSelected = c.id === selectedCommodityId;
+                      return (
+                        <button
+                          type="button"
+                          key={c.id}
+                          onClick={() => {
+                            setSelectedCommodityId(c.id);
+                            setIsDropdownOpen(false);
+                          }}
+                          className={`w-full text-left px-4 py-2.5 text-[11px] transition-colors flex items-center justify-between ${
+                            isSelected
+                              ? 'bg-emerald-50 text-emerald-900 font-bold'
+                              : 'hover:bg-slate-50 text-slate-700 font-medium'
+                          }`}
+                        >
+                          <div>
+                            <span className="font-bold block text-slate-900">{c.name}</span>
+                            <span className="text-[10px] text-slate-500">
+                              Kategori: {c.category} &bull; Satuan: {c.unit}
+                            </span>
+                          </div>
+                          {isSelected && (
+                            <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
+                          )}
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+              )}
 
               {currentCommodity && (
                 <p className="text-[11px] text-slate-500 mt-1">
@@ -259,6 +409,21 @@ export const SurveyorPortal: React.FC<SurveyorPortalProps> = ({
                   {currentCommodity.maxPriceThreshold.toLocaleString('id-ID')} /{currentCommodity.unit}
                 </p>
               )}
+            </div>
+
+            {/* Survey Date Field */}
+            <div>
+              <label className="block font-bold text-slate-800 mb-1 flex items-center space-x-1">
+                <Calendar className="w-3.5 h-3.5 text-slate-500" />
+                <span>Tanggal Survei Lapangan:</span>
+              </label>
+              <input
+                type="date"
+                value={surveyDate}
+                onChange={(e) => setSurveyDate(e.target.value)}
+                required
+                className="w-full p-2.5 bg-white border border-slate-300 rounded-xl font-medium text-slate-900 focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
+              />
             </div>
 
             {/* Price Input field */}
@@ -355,21 +520,32 @@ export const SurveyorPortal: React.FC<SurveyorPortalProps> = ({
               ></textarea>
             </div>
 
-            {/* Submit Button */}
-            <button
-              type="submit"
-              disabled={isSubmitting}
-              className="w-full py-3 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-bold rounded-xl shadow-lg shadow-emerald-900/20 transition-all flex items-center justify-center space-x-2 text-sm disabled:opacity-50"
-            >
-              {isSubmitting ? (
-                <span>Mengirim Data Survei...</span>
-              ) : (
-                <>
-                  <CheckCircle2 className="w-4 h-4" />
-                  <span>Kirim & Siarkan Hasil Survei Real-Time</span>
-                </>
+            {/* Actions: Batal & Kirim */}
+            <div className="flex flex-col sm:flex-row gap-2.5 pt-2">
+              {onClose && (
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="flex-1 py-3 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl border border-slate-300 transition-all flex items-center justify-center space-x-1.5 text-sm"
+                >
+                  <span>Batal Input</span>
+                </button>
               )}
-            </button>
+              <button
+                type="submit"
+                disabled={isSubmitting}
+                className={`${onClose ? 'sm:flex-[2]' : 'w-full'} py-3 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-bold rounded-xl shadow-lg shadow-emerald-900/20 transition-all flex items-center justify-center space-x-2 text-sm disabled:opacity-50`}
+              >
+                {isSubmitting ? (
+                  <span>Mengirim Data Survei...</span>
+                ) : (
+                  <>
+                    <CheckCircle2 className="w-4 h-4" />
+                    <span>Kirim & Siarkan Hasil Survei Real-Time</span>
+                  </>
+                )}
+              </button>
+            </div>
           </form>
         </>
       )}

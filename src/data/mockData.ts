@@ -4,7 +4,7 @@ export const INITIAL_MARKETS: Market[] = [
   {
     id: 'mkt-1',
     name: 'Pasar Sentral Induk',
-    district: 'Kecamatan Kota',
+    district: 'Kecamatan Tilamuta',
     address: 'Jl. Merdeka No. 45, Pusat Kota',
     latitude: -7.6298,
     longitude: 111.5239,
@@ -13,7 +13,7 @@ export const INITIAL_MARKETS: Market[] = [
   {
     id: 'mkt-2',
     name: 'Pasar Tradisional Wonoasri',
-    district: 'Kecamatan Wonoasri',
+    district: 'Kecamatan Wonosari',
     address: 'Jl. Raya Madiun-Surabaya Km 12',
     latitude: -7.5812,
     longitude: 111.6012,
@@ -22,7 +22,7 @@ export const INITIAL_MARKETS: Market[] = [
   {
     id: 'mkt-3',
     name: 'Pasar Baru Caruban',
-    district: 'Kecamatan Mejayan',
+    district: 'Kecamatan Paguyaman',
     address: 'Jl. Panglima Sudirman No. 88, Caruban',
     latitude: -7.5489,
     longitude: 111.6521,
@@ -31,7 +31,7 @@ export const INITIAL_MARKETS: Market[] = [
   {
     id: 'mkt-4',
     name: 'Pasar Legi Dolopo',
-    district: 'Kecamatan Dolopo',
+    district: 'Kecamatan Dulupi',
     address: 'Jl. Raya Ponorogo-Madiun No. 12',
     latitude: -7.7210,
     longitude: 111.5120,
@@ -40,7 +40,7 @@ export const INITIAL_MARKETS: Market[] = [
   {
     id: 'mkt-5',
     name: 'Pasar Pagi Jiwan',
-    district: 'Kecamatan Jiwan',
+    district: 'Kecamatan Botumoito',
     address: 'Jl. Solo-Madiun No. 34',
     latitude: -7.6180,
     longitude: 111.4890,
@@ -195,17 +195,71 @@ export function generateSeedSurveys(): PriceSurvey[] {
         category: cmd.category,
         unit: cmd.unit,
         surveyorId: `usr-${(idx % 3) + 1}`,
-        surveyorName: idx % 2 === 0 ? 'Budi Santoso (Petugas Wilayah I)' : 'Siti Aminah (Petugas Wilayah II)',
+        surveyorName: idx % 2 === 0 ? 'Budi Santoso (Petugas Lapangan)' : 'Dewi Lestari (Petugas Lapangan)',
         price: price,
         previousPrice: prevPrice,
         changePercent: changePercent,
         stockStatus: idx === 1 ? 'Melimpah' : idx === 3 ? 'Terbatas' : 'Cukup',
+        surveyDate: `2026-07-${String(10 + (idx % 15)).padStart(2, '0')}`,
+        status: 'APPROVED',
         isVerified: true,
-        createdAt: new Date(Date.now() - (idx * 3600000) - (idCounter * 120000)).toISOString(),
+        createdAt: `2026-07-${String(10 + (idx % 15)).padStart(2, '0')}T08:00:00.000Z`,
         photoUrl: `https://images.unsplash.com/photo-1542838132-92c53300491e?auto=format&fit=crop&w=400&q=80`,
       });
     });
   });
+
+  // Add 2 initial sample PENDING surveys for Admin approval testing
+  const sampleMkt = INITIAL_MARKETS[0];
+  const sampleCmd1 = INITIAL_COMMODITIES[3]; // Cabai Merah Besar
+  const sampleCmd2 = INITIAL_COMMODITIES[4]; // Bawang Merah
+
+  surveys.unshift(
+    {
+      id: `srv-pending-1`,
+      marketId: sampleMkt.id,
+      marketName: sampleMkt.name,
+      district: sampleMkt.district,
+      commodityId: sampleCmd1.id,
+      commodityName: sampleCmd1.name,
+      category: sampleCmd1.category,
+      unit: sampleCmd1.unit,
+      surveyorId: 'usr-3',
+      surveyorName: 'Budi Santoso (Petugas Lapangan)',
+      price: 42000,
+      previousPrice: 38000,
+      changePercent: 10.5,
+      stockStatus: 'Terbatas',
+      notes: 'Laporan kenaikan harga pasokan dari distributor pasar utama.',
+      surveyDate: '2026-07-28',
+      status: 'PENDING',
+      isVerified: false,
+      createdAt: '2026-07-28T10:00:00.000Z',
+      photoUrl: 'https://images.unsplash.com/photo-1588880331179-bc9b93a8cb5e?auto=format&fit=crop&w=400&q=80',
+    },
+    {
+      id: `srv-pending-2`,
+      marketId: INITIAL_MARKETS[1].id,
+      marketName: INITIAL_MARKETS[1].name,
+      district: INITIAL_MARKETS[1].district,
+      commodityId: sampleCmd2.id,
+      commodityName: sampleCmd2.name,
+      category: sampleCmd2.category,
+      unit: sampleCmd2.unit,
+      surveyorId: 'usr-4',
+      surveyorName: 'Dewi Lestari (Petugas Lapangan)',
+      price: 29500,
+      previousPrice: 28000,
+      changePercent: 5.4,
+      stockStatus: 'Cukup',
+      notes: 'Pantauan lapangan rutin pagi hari.',
+      surveyDate: '2026-07-29',
+      status: 'PENDING',
+      isVerified: false,
+      createdAt: '2026-07-29T09:30:00.000Z',
+      photoUrl: 'https://images.unsplash.com/photo-1618512496248-a07fe83aa8cf?auto=format&fit=crop&w=400&q=80',
+    }
+  );
 
   return surveys;
 }
@@ -245,7 +299,7 @@ export const INITIAL_USERS = [
     password: 'admin123password',
     name: 'Bambang S. (Admin 1 Utama)',
     nip: '197508121998031001',
-    assignedDistrict: 'Kabupaten Pusat',
+    assignedDistrict: 'Kabupaten Boalemo',
     workLocation: 'SPPG (Satuan Pelayanan Pemenuhan Gizi)',
     role: 'ADMIN_1' as const,
     isAuthorized: true,
@@ -257,7 +311,7 @@ export const INITIAL_USERS = [
     password: 'admin234password',
     name: 'Siti R. (Admin 2 Pengawas)',
     nip: '198004152003122002',
-    assignedDistrict: 'Kabupaten Pusat',
+    assignedDistrict: 'Kabupaten Boalemo',
     workLocation: 'SPPG (Satuan Pelayanan Pemenuhan Gizi)',
     role: 'ADMIN_2' as const,
     isAuthorized: true,
@@ -269,7 +323,7 @@ export const INITIAL_USERS = [
     password: 'petugas123password',
     name: 'Budi Santoso',
     nip: '198501122010011001',
-    assignedDistrict: 'Kecamatan Kota',
+    assignedDistrict: 'Kecamatan Tilamuta',
     workLocation: 'SPPG (Satuan Pelayanan Pemenuhan Gizi)',
     role: 'PETUGAS' as const,
     isAuthorized: true,
@@ -281,7 +335,7 @@ export const INITIAL_USERS = [
     password: 'petugas123password',
     name: 'Dewi Lestari',
     nip: '198903152014022003',
-    assignedDistrict: 'Kecamatan Wonoasri',
+    assignedDistrict: 'Kecamatan Wonosari',
     workLocation: 'SPPG (Satuan Pelayanan Pemenuhan Gizi)',
     role: 'PETUGAS' as const,
     isAuthorized: true,
@@ -293,7 +347,7 @@ export const INITIAL_USERS = [
     password: 'petugas123password',
     name: 'Ahmad Fauzi',
     nip: '199107222016031002',
-    assignedDistrict: 'Kecamatan Dolopo',
+    assignedDistrict: 'Kecamatan Dulupi',
     workLocation: 'SPPG (Satuan Pelayanan Pemenuhan Gizi)',
     role: 'PETUGAS' as const,
     isAuthorized: false, // Menunggu persetujuan / izin dari Admin 1 / Admin 2

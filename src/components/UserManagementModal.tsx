@@ -40,11 +40,13 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({ curren
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [nip, setNip] = useState('');
-  const [assignedDistrict, setAssignedDistrict] = useState('Kecamatan Kota');
+  const [assignedDistrict, setAssignedDistrict] = useState('Kabupaten Boalemo');
   const [role, setRole] = useState<'PETUGAS' | 'ADMIN_1' | 'ADMIN_2'>('PETUGAS');
   const [isAuthorized, setIsAuthorized] = useState(true);
   const [formError, setFormError] = useState<string | null>(null);
   const [formSuccess, setFormSuccess] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [actionSuccess, setActionSuccess] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   const fetchUsers = async () => {
@@ -68,6 +70,8 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({ curren
 
   // Toggle Authorization / Permission
   const handleToggleAuthorize = async (userId: string, currentAuthorized: boolean) => {
+    setActionError(null);
+    setActionSuccess(null);
     try {
       const res = await fetch(`/api/users/${userId}/authorize`, {
         method: 'PUT',
@@ -83,16 +87,22 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({ curren
         setUsers((prev) =>
           prev.map((u) => (u.id === userId ? { ...u, isAuthorized: !currentAuthorized } : u))
         );
+        setActionSuccess(`Status otorisasi pengguna berhasil diperbarui.`);
+        setTimeout(() => setActionSuccess(null), 4000);
       } else {
-        alert(data.error || 'Gagal mengubah status izin');
+        setActionError(data.error || 'Gagal mengubah status izin');
+        setTimeout(() => setActionError(null), 5000);
       }
     } catch (e) {
-      alert('Gagal menghubungi server');
+      setActionError('Gagal menghubungi server');
+      setTimeout(() => setActionError(null), 5000);
     }
   };
 
   // Delete User
   const handleDeleteUser = async (userId: string, userName: string) => {
+    setActionError(null);
+    setActionSuccess(null);
     if (!window.confirm(`Apakah Anda yakin ingin menghapus akun pengguna "${userName}"?`)) {
       return;
     }
@@ -108,11 +118,15 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({ curren
       const data = await res.json();
       if (data.success) {
         setUsers((prev) => prev.filter((u) => u.id !== userId));
+        setActionSuccess(`Akun pengguna "${userName}" berhasil dihapus.`);
+        setTimeout(() => setActionSuccess(null), 4000);
       } else {
-        alert(data.error || 'Gagal menghapus pengguna');
+        setActionError(data.error || 'Gagal menghapus pengguna');
+        setTimeout(() => setActionError(null), 5000);
       }
     } catch (e) {
-      alert('Gagal menghubungi server');
+      setActionError('Gagal menghubungi server');
+      setTimeout(() => setActionError(null), 5000);
     }
   };
 
@@ -273,6 +287,20 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({ curren
           </div>
         )}
 
+        {actionSuccess && (
+          <div className="mx-6 mt-4 p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl text-xs flex items-center space-x-2 animate-pulse">
+            <CheckCircle className="w-4 h-4 text-emerald-600 shrink-0" />
+            <span>{actionSuccess}</span>
+          </div>
+        )}
+
+        {actionError && (
+          <div className="mx-6 mt-4 p-3 bg-rose-50 border border-rose-200 text-rose-800 rounded-xl text-xs flex items-center space-x-2">
+            <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+            <span>{actionError}</span>
+          </div>
+        )}
+
         {/* Main Content Body */}
         <div className="p-6 overflow-y-auto space-y-6 flex-1">
           {/* Add User Collapsible Form */}
@@ -354,12 +382,14 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({ curren
                     onChange={(e) => setAssignedDistrict(e.target.value)}
                     className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg focus:ring-2 focus:ring-purple-500"
                   >
-                    <option value="Kecamatan Kota">Kecamatan Kota</option>
-                    <option value="Kecamatan Wonoasri">Kecamatan Wonoasri</option>
-                    <option value="Kecamatan Mejayan">Kecamatan Mejayan</option>
-                    <option value="Kecamatan Dolopo">Kecamatan Dolopo</option>
-                    <option value="Kecamatan Jiwan">Kecamatan Jiwan</option>
-                    <option value="Kabupaten Pusat">Kabupaten Pusat</option>
+                    <option value="Kabupaten Boalemo">Kabupaten Boalemo</option>
+                    <option value="Kecamatan Paguyaman">Kecamatan Paguyaman</option>
+                    <option value="Kecamatan Paguyaman Pantai">Kecamatan Paguyaman Pantai</option>
+                    <option value="Kecamatan Wonosari">Kecamatan Wonosari</option>
+                    <option value="Kecamatan Dulupi">Kecamatan Dulupi</option>
+                    <option value="Kecamatan Tilamuta">Kecamatan Tilamuta</option>
+                    <option value="Kecamatan Botumoito">Kecamatan Botumoito</option>
+                    <option value="Kecamatan Mananggu">Kecamatan Mananggu</option>
                   </select>
                 </div>
 
@@ -485,21 +515,27 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({ curren
 
                           <td className="p-3 text-right space-x-2">
                             {/* Toggle Permission Button */}
-                            <button
-                              onClick={() => handleToggleAuthorize(u.id, u.isAuthorized)}
-                              title={
-                                u.isAuthorized
-                                  ? 'Bekukan izin pengguna ini (Tidak dapat input survei)'
-                                  : 'Berikan izin resmi kepada pengguna ini untuk input survei'
-                              }
-                              className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-all ${
-                                u.isAuthorized
-                                  ? 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-300'
-                                  : 'bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-700 shadow-sm'
-                              }`}
-                            >
-                              {u.isAuthorized ? 'Bekukan Izin' : 'Berikan Izin'}
-                            </button>
+                            {u.role === 'ADMIN_1' ? (
+                              <span className="inline-flex px-2.5 py-1 rounded-lg text-[11px] font-semibold border border-slate-200 bg-slate-50 text-slate-400 cursor-not-allowed">
+                                Tidak Dapat Dibekukan
+                              </span>
+                            ) : (
+                              <button
+                                onClick={() => handleToggleAuthorize(u.id, u.isAuthorized)}
+                                title={
+                                  u.isAuthorized
+                                    ? 'Bekukan izin pengguna ini (Tidak dapat input survei)'
+                                    : 'Berikan izin resmi kepada pengguna ini untuk input survei'
+                                }
+                                className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-all ${
+                                  u.isAuthorized
+                                    ? 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-300'
+                                    : 'bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-700 shadow-sm'
+                                }`}
+                              >
+                                {u.isAuthorized ? 'Bekukan Izin' : 'Berikan Izin'}
+                              </button>
+                            )}
 
                             {/* Delete User Button */}
                             {u.role !== 'ADMIN_1' && (

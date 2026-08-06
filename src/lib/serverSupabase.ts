@@ -235,7 +235,13 @@ export async function dbInsertUser(usr: UserProfile): Promise<UserProfile | null
     if (isValidUUID(usr.id)) {
       payload.id = usr.id;
     }
-    const { data, error } = await supabase.from('user_profiles').insert(payload).select().single();
+    let { data, error } = await supabase.from('user_profiles').insert(payload).select().single();
+    if (error && (error.code === '42703' || error.message?.includes('password'))) {
+      delete payload.password;
+      const retry = await supabase.from('user_profiles').insert(payload).select().single();
+      data = retry.data;
+      error = retry.error;
+    }
     if (error || !data) {
       console.error('dbInsertUser error:', error);
       return null;
@@ -270,11 +276,17 @@ export async function dbUpdateUser(id: string, updates: any): Promise<boolean> {
     if (updates.role) payload.role = updates.role;
     if (updates.isAuthorized !== undefined) payload.is_authorized = Boolean(updates.isAuthorized);
 
-    const query = isValidUUID(id)
-      ? supabase.from('user_profiles').update(payload).eq('id', id)
-      : supabase.from('user_profiles').update(payload).eq('email', updates.email || id);
+    const runUpdate = (p: any) =>
+      isValidUUID(id)
+        ? supabase!.from('user_profiles').update(p).eq('id', id)
+        : supabase!.from('user_profiles').update(p).eq('email', updates.email || id);
 
-    const { error } = await query;
+    let { error } = await runUpdate(payload);
+    if (error && (error.code === '42703' || error.message?.includes('password'))) {
+      delete payload.password;
+      const retryRes = await runUpdate(payload);
+      error = retryRes.error;
+    }
     return !error;
   } catch (err) {
     return false;
@@ -323,8 +335,13 @@ export async function dbFetchSurveys(markets: Market[], commodities: Commodity[]
         photoUrl: row.photo_url || 'https://images.unsplash.com/photo-1542838132-92c53300491e?auto=format&fit=crop&w=400&q=80',
         stockStatus: row.stock_status || 'Cukup',
         notes: row.notes || '',
+        surveyDate: row.survey_date || (row.created_at ? row.created_at.split('T')[0] : new Date().toISOString().split('T')[0]),
+        status: row.status || (row.is_verified ? 'APPROVED' : 'PENDING'),
         isVerified: row.is_verified !== false,
         createdAt: row.created_at || new Date().toISOString(),
+        approvedAt: row.approved_at || undefined,
+        approvedBy: row.approved_by || undefined,
+        rejectedReason: row.rejected_reason || undefined,
       };
     });
   } catch (err) {
@@ -342,6 +359,9 @@ export async function dbInsertSurvey(srv: {
   photoUrl?: string;
   stockStatus?: string;
   notes?: string;
+  surveyDate?: string;
+  status?: string;
+  isVerified?: boolean;
 }): Promise<any | null> {
   if (!supabase) return null;
   try {
@@ -351,7 +371,9 @@ export async function dbInsertSurvey(srv: {
       photo_url: srv.photoUrl || 'https://images.unsplash.com/photo-1542838132-92c53300491e?auto=format&fit=crop&w=400&q=80',
       stock_status: srv.stockStatus || 'Cukup',
       notes: srv.notes || '',
-      is_verified: true,
+      status: srv.status || 'PENDING',
+      is_verified: srv.isVerified !== undefined ? srv.isVerified : false,
+      survey_date: srv.surveyDate || new Date().toISOString().split('T')[0],
     };
 
     if (isValidUUID(srv.marketId)) payload.market_id = srv.marketId;
@@ -367,6 +389,39 @@ export async function dbInsertSurvey(srv: {
   } catch (err) {
     console.error('dbInsertSurvey catch:', err);
     return null;
+  }
+}
+
+export async function dbUpdateSurveyStatus(
+  id: string,
+  updates: {
+    status: 'APPROVED' | 'REJECTED';
+    isVerified: boolean;
+    approvedAt?: string;
+    approvedBy?: string;
+    rejectedReason?: string;
+  }
+): Promise<boolean> {
+  if (!supabase) return false;
+  try {
+    if (!isValidUUID(id)) return false;
+    const payload: any = {
+      status: updates.status,
+      is_verified: updates.isVerified,
+    };
+    if (updates.approvedAt) payload.approved_at = updates.approvedAt;
+    if (updates.approvedBy) payload.approved_by = updates.approvedBy;
+    if (updates.rejectedReason !== undefined) payload.rejected_reason = updates.rejectedReason;
+
+    const { error } = await supabase.from('price_surveys').update(payload).eq('id', id);
+    if (error) {
+      console.error('dbUpdateSurveyStatus error:', error);
+      return false;
+    }
+    return true;
+  } catch (err) {
+    console.error('dbUpdateSurveyStatus catch:', err);
+    return false;
   }
 }
 

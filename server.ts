@@ -36,6 +36,7 @@ import {
   dbDeleteUser,
   dbFetchSurveys,
   dbInsertSurvey,
+  dbUpdateSurveyStatus,
   dbFetchAuditLogs,
   dbInsertAuditLog,
 } from './src/lib/serverSupabase';
@@ -131,10 +132,22 @@ function broadcastRealtimeUpdate(type: string, data: any) {
 }
 
 // Helper to compute commodity price summaries
-function computeCommoditySummaries(): CommodityPriceSummary[] {
+function computeCommoditySummaries(month?: string, year?: string): CommodityPriceSummary[] {
   return commoditiesState.map((cmd) => {
-    // Filter surveys for this commodity
-    const cmdSurveys = surveysState.filter((s) => s.commodityId === cmd.id);
+    // Filter surveys for this commodity (only APPROVED surveys)
+    const cmdSurveys = surveysState.filter(
+      (s) => {
+        const isApproved = s.status === 'APPROVED' || (s.isVerified && s.status !== 'PENDING' && s.status !== 'REJECTED');
+        if (!isApproved) return false;
+        if (s.commodityId !== cmd.id) return false;
+        if (s.surveyDate) {
+          const [sYear, sMonth] = s.surveyDate.split('-');
+          if (year && sYear !== year) return false;
+          if (month && sMonth !== month) return false;
+        }
+        return true;
+      }
+    );
 
     if (cmdSurveys.length === 0) {
       return {
@@ -224,7 +237,7 @@ function computeCommoditySummaries(): CommodityPriceSummary[] {
 }
 
 // Matrix mapping: commodity x market grid
-function computeMatrixRows(): MatrixRow[] {
+function computeMatrixRows(month?: string, year?: string): MatrixRow[] {
   return commoditiesState.map((cmd) => {
     const marketPrices: Record<string, number> = {};
     let lowestPrice = Infinity;
@@ -233,7 +246,20 @@ function computeMatrixRows(): MatrixRow[] {
     let highestMarketId = '';
 
     marketsState.forEach((mkt) => {
-      const match = surveysState.find((s) => s.commodityId === cmd.id && s.marketId === mkt.id);
+      const match = surveysState.find(
+        (s) => {
+          const isApproved = s.status === 'APPROVED' || (s.isVerified && s.status !== 'PENDING' && s.status !== 'REJECTED');
+          if (!isApproved) return false;
+          if (s.commodityId !== cmd.id) return false;
+          if (s.marketId !== mkt.id) return false;
+          if (s.surveyDate) {
+            const [sYear, sMonth] = s.surveyDate.split('-');
+            if (year && sYear !== year) return false;
+            if (month && sMonth !== month) return false;
+          }
+          return true;
+        }
+      );
       const price = match ? match.price : cmd.basePrice;
       marketPrices[mkt.id] = price;
 
@@ -483,6 +509,18 @@ app.put('/api/users/:id/authorize', async (req: Request, res: Response) => {
     return;
   }
 
+  const userToUpdate = usersState[userIndex];
+  if (userToUpdate.role === 'ADMIN_1') {
+    if (isAuthorized === false) {
+      res.status(400).json({ success: false, error: 'Akses ditolak: Akun Admin 1 Utama tidak dapat dibekukan.' });
+      return;
+    }
+    if (role && role !== 'ADMIN_1') {
+      res.status(400).json({ success: false, error: 'Akses ditolak: Role Admin 1 Utama tidak dapat diubah.' });
+      return;
+    }
+  }
+
   if (isAuthorized !== undefined) {
     usersState[userIndex].isAuthorized = Boolean(isAuthorized);
   }
@@ -687,6 +725,15 @@ app.get('/api/commodities', (req: Request, res: Response) => {
 
 // POST /api/commodities (Add Food Commodity Type)
 app.post('/api/commodities', async (req: Request, res: Response) => {
+  const actor = getActorFromReq(req);
+  if (!actor) {
+    res.status(401).json({
+      success: false,
+      error: 'Akses ditolak: Penginputan atau perubahan jenis komoditas dikunci hanya untuk role Admin dan User/Petugas terautentikasi.',
+    });
+    return;
+  }
+
   const { name, category, unit, minPriceThreshold, maxPriceThreshold, basePrice } = req.body;
   if (!name || !unit) {
     res.status(400).json({ success: false, error: 'Nama komoditas dan satuan wajib diisi' });
@@ -705,7 +752,6 @@ app.post('/api/commodities', async (req: Request, res: Response) => {
   commoditiesState.push(newCommodity);
 
   // Audit log entry
-  const actor = getActorFromReq(req);
   const actorName = actor?.name || 'Petugas Lapangan';
   const actorEmail = actor?.email || 'petugas@pantauharga.go.id';
   const actorRole = actor?.role || 'PETUGAS';
@@ -735,6 +781,15 @@ app.post('/api/commodities', async (req: Request, res: Response) => {
 
 // PUT /api/commodities/:id (Edit Food Commodity Type)
 app.put('/api/commodities/:id', async (req: Request, res: Response) => {
+  const actorPut = getActorFromReq(req);
+  if (!actorPut) {
+    res.status(401).json({
+      success: false,
+      error: 'Akses ditolak: Penginputan atau perubahan jenis komoditas dikunci hanya untuk role Admin dan User/Petugas terautentikasi.',
+    });
+    return;
+  }
+
   const { id } = req.params;
   const { name, category, unit, minPriceThreshold, maxPriceThreshold, basePrice } = req.body;
 
@@ -758,7 +813,6 @@ app.put('/api/commodities/:id', async (req: Request, res: Response) => {
   commoditiesState[cmdIndex] = updatedCmd;
 
   // Audit log entry
-  const actorPut = getActorFromReq(req);
   const actorNamePut = actorPut?.name || 'Petugas Lapangan';
   const actorEmailPut = actorPut?.email || 'petugas@pantauharga.go.id';
   const actorRolePut = actorPut?.role || 'PETUGAS';
@@ -787,6 +841,15 @@ app.put('/api/commodities/:id', async (req: Request, res: Response) => {
 
 // DELETE /api/commodities/:id (Delete Food Commodity Type)
 app.delete('/api/commodities/:id', async (req: Request, res: Response) => {
+  const actorDel = getActorFromReq(req);
+  if (!actorDel) {
+    res.status(401).json({
+      success: false,
+      error: 'Akses ditolak: Penginputan atau perubahan jenis komoditas dikunci hanya untuk role Admin dan User/Petugas terautentikasi.',
+    });
+    return;
+  }
+
   const { id } = req.params;
   const cmdToDelete = commoditiesState.find((c) => c.id === id);
   if (!cmdToDelete) {
@@ -797,7 +860,6 @@ app.delete('/api/commodities/:id', async (req: Request, res: Response) => {
   commoditiesState = commoditiesState.filter((c) => c.id !== id);
 
   // Audit log entry
-  const actorDel = getActorFromReq(req);
   const actorNameDel = actorDel?.name || 'Petugas Lapangan';
   const actorEmailDel = actorDel?.email || 'petugas@pantauharga.go.id';
   const actorRoleDel = actorDel?.role || 'PETUGAS';
@@ -829,7 +891,19 @@ app.get('/api/surveys', (req: Request, res: Response) => {
 
 // POST /api/surveys (New Survey Input by Surveyor)
 app.post('/api/surveys', async (req: Request, res: Response) => {
-  const { marketId, commodityId, price, surveyorName, surveyorEmail, photoUrl, stockStatus, notes } = req.body;
+  const actor = getActorFromReq(req);
+  if (
+    actor &&
+    (actor.role === 'ADMIN_1' || actor.role === 'ADMIN_2')
+  ) {
+    res.status(403).json({
+      success: false,
+      error: 'Akses ditolak: Admin tidak diperbolehkan menginput data survei. Penginputan survei hanya khusus untuk User/Petugas Lapangan.',
+    });
+    return;
+  }
+
+  const { marketId, commodityId, price, surveyorName, surveyorEmail, photoUrl, stockStatus, notes, surveyDate } = req.body;
 
   // Verify surveyor authorization if surveyorEmail is provided
   if (surveyorEmail) {
@@ -853,11 +927,15 @@ app.post('/api/surveys', async (req: Request, res: Response) => {
 
   const numericPrice = Number(price);
 
-  // Find previous price for this commodity & market
-  const existingSurvey = surveysState.find((s) => s.commodityId === commodityId && s.marketId === marketId);
-  const previousPrice = existingSurvey ? existingSurvey.price : commodity.basePrice;
+  // Find previous approved price for this commodity & market
+  const existingApprovedSurvey = surveysState.find(
+    (s) => s.commodityId === commodityId && s.marketId === marketId && s.status === 'APPROVED'
+  );
+  const previousPrice = existingApprovedSurvey ? existingApprovedSurvey.price : commodity.basePrice;
   const changeAmount = numericPrice - previousPrice;
   const changePercent = previousPrice > 0 ? Number(((changeAmount / previousPrice) * 100).toFixed(1)) : 0;
+
+  const surveyDateToUse = surveyDate || new Date().toISOString().split('T')[0];
 
   const newSurvey: PriceSurvey = {
     id: `srv-${Date.now()}`,
@@ -868,31 +946,32 @@ app.post('/api/surveys', async (req: Request, res: Response) => {
     commodityName: commodity.name,
     category: commodity.category,
     unit: commodity.unit,
-    surveyorId: 'usr-surveyor-active',
-    surveyorName: surveyorName || 'Petugas Lapangan',
+    surveyorId: actor?.id || 'usr-surveyor-active',
+    surveyorName: surveyorName || actor?.name || 'Petugas Lapangan',
     price: numericPrice,
     previousPrice,
     changePercent,
     photoUrl: photoUrl || 'https://images.unsplash.com/photo-1542838132-92c53300491e?auto=format&fit=crop&w=400&q=80',
     stockStatus: stockStatus || 'Cukup',
     notes: notes || '',
-    isVerified: true,
+    surveyDate: surveyDateToUse,
+    status: 'PENDING', // Menunggu ACC Admin
+    isVerified: false,
     createdAt: new Date().toISOString(),
   };
 
-  // Replace or prepend survey
-  surveysState = [newSurvey, ...surveysState.filter((s) => !(s.marketId === marketId && s.commodityId === commodityId))];
+  // Add new survey at top of survey history list
+  surveysState = [newSurvey, ...surveysState];
 
-  // Record audit log entry for survey input/price update
-  const surveyActor = getActorFromReq(req);
+  // Record audit log entry for survey input
   const surveyAuditLog: AuditLog = {
     id: `log-${Date.now()}`,
-    userId: surveyActor?.id || 'usr-surveyor-active',
-    userEmail: surveyorEmail || surveyActor?.email || 'budi.santoso@pantauharga.go.id',
-    userName: surveyorName || surveyActor?.name || 'Petugas Lapangan',
-    userRole: surveyActor?.role || 'PETUGAS',
-    actionType: existingSurvey ? 'UPDATE_PRICE' : 'INPUT_SURVEY',
-    actionDetails: `Petugas ${surveyorName || 'Lapangan'} ${existingSurvey ? 'memperbarui' : 'menginput'} harga ${commodity.name} sebesar Rp ${numericPrice.toLocaleString('id-ID')}/${commodity.unit} di ${market.name} (Stok: ${stockStatus || 'Cukup'})`,
+    userId: actor?.id || 'usr-surveyor-active',
+    userEmail: surveyorEmail || actor?.email || 'petugas@pantauharga.go.id',
+    userName: surveyorName || actor?.name || 'Petugas Lapangan',
+    userRole: actor?.role || 'PETUGAS',
+    actionType: 'INPUT_SURVEY',
+    actionDetails: `Petugas ${surveyorName || 'Lapangan'} mengajukan survei harga ${commodity.name} sebesar Rp ${numericPrice.toLocaleString('id-ID')}/${commodity.unit} di ${market.name} (Tgl: ${surveyDateToUse}, Status: MENUNGGU ACC ADMIN)`,
     targetMarket: market.name,
     targetCommodity: commodity.name,
     priceRecorded: numericPrice,
@@ -901,42 +980,107 @@ app.post('/api/surveys', async (req: Request, res: Response) => {
   };
   auditLogsState.unshift(surveyAuditLog);
 
-  // Save to Supabase
-  await dbInsertSurvey({
+  // Save to Supabase if configured
+  const insertedSurvey = await dbInsertSurvey({
     marketId: market.id,
     commodityId: commodity.id,
-    surveyorId: surveyActor?.id,
-    surveyorName: surveyorName || surveyActor?.name || 'Petugas Lapangan',
+    surveyorId: actor?.id,
+    surveyorName: surveyorName || actor?.name || 'Petugas Lapangan',
     price: numericPrice,
     photoUrl,
     stockStatus,
     notes,
+    surveyDate: surveyDateToUse,
+    status: 'PENDING',
+    isVerified: false,
   });
+  if (insertedSurvey && insertedSurvey.id) {
+    newSurvey.id = insertedSurvey.id;
+  }
   await dbInsertAuditLog(surveyAuditLog);
-  await syncStateFromSupabase();
 
-  // Update recent trend point
-  if (trendHistoryState.length > 0) {
-    const latestTrend = trendHistoryState[trendHistoryState.length - 1];
-    if (commodity.name in latestTrend) {
-      latestTrend[commodity.name] = numericPrice;
+  // Broadcast realtime update to notify Admin of pending survey
+  broadcastRealtimeUpdate('PENDING_SURVEY_ADDED', {
+    survey: newSurvey,
+    message: `Survei baru dikirim oleh ${newSurvey.surveyorName} untuk ${commodity.name} di ${market.name} dan memerlukan persetujuan Admin.`,
+  });
+
+  res.json({
+    success: true,
+    data: newSurvey,
+    message: 'Data survei berhasil disimpan dengan status MENUNGGU ACC ADMIN. Data akan ditampilkan di dasbor publik setelah disetujui.',
+  });
+});
+
+// PUT /api/surveys/:id/approve (Admin ACC / Approve Survey)
+app.put('/api/surveys/:id/approve', async (req: Request, res: Response) => {
+  const actor = getActorFromReq(req);
+  if (
+    !actor ||
+    !(actor.role === 'ADMIN_1' || actor.role === 'ADMIN_2')
+  ) {
+    res.status(403).json({
+      success: false,
+      error: 'Akses ditolak: Hanya Admin yang diperbolehkan menyetujui (ACC) data survei harga.',
+    });
+    return;
+  }
+
+  const { id } = req.params;
+  const surveyIndex = surveysState.findIndex((s) => s.id === id);
+  if (surveyIndex === -1) {
+    res.status(404).json({ success: false, error: 'Data survei tidak ditemukan' });
+    return;
+  }
+
+  const survey = surveysState[surveyIndex];
+  survey.status = 'APPROVED';
+  survey.isVerified = true;
+  survey.approvedAt = new Date().toISOString();
+  survey.approvedBy = actor.name;
+
+  // Record audit log
+  const approveAuditLog: AuditLog = {
+    id: `log-${Date.now()}`,
+    userId: actor.id,
+    userEmail: actor.email,
+    userName: actor.name,
+    userRole: actor.role,
+    actionType: 'APPROVE_SURVEY',
+    actionDetails: `Admin ${actor.name} menyetujui (ACC) hasil survei harga ${survey.commodityName} di ${survey.marketName} (Rp ${survey.price.toLocaleString('id-ID')}) Tgl Survei: ${survey.surveyDate}`,
+    targetMarket: survey.marketName,
+    targetCommodity: survey.commodityName,
+    priceRecorded: survey.price,
+    ipAddress: (req.headers['x-forwarded-for'] as string) || req.socket.remoteAddress || '127.0.0.1',
+    createdAt: new Date().toISOString(),
+  };
+  auditLogsState.unshift(approveAuditLog);
+
+  // Save to Supabase if configured
+  await dbUpdateSurveyStatus(survey.id, {
+    status: 'APPROVED',
+    isVerified: true,
+    approvedAt: survey.approvedAt,
+    approvedBy: survey.approvedBy,
+  });
+  await dbInsertAuditLog(approveAuditLog);
+
+  // Broadcast realtime update for approved survey
+  const commodity = commoditiesState.find((c) => c.id === survey.commodityId);
+  let thresholdAlert = false;
+  let thresholdMsg = '';
+  if (commodity) {
+    if (survey.price > commodity.maxPriceThreshold) {
+      thresholdAlert = true;
+      thresholdMsg = `PERINGATAN HET: Harga ${survey.commodityName} di ${survey.marketName} (Rp ${survey.price.toLocaleString('id-ID')}) MENGELEBIHI Batas HET Maksimum!`;
+    } else if (survey.price < commodity.minPriceThreshold) {
+      thresholdAlert = true;
+      thresholdMsg = `PERINGATAN HAP: Harga ${survey.commodityName} di ${survey.marketName} (Rp ${survey.price.toLocaleString('id-ID')}) DI BAWAH Batas HAP Minimum!`;
     }
   }
 
-  // Check threshold warning
-  let thresholdAlert = false;
-  let thresholdMsg = '';
-  if (numericPrice > commodity.maxPriceThreshold) {
-    thresholdAlert = true;
-    thresholdMsg = `PERINGATAN: Harga ${commodity.name} di ${market.name} (Rp ${numericPrice.toLocaleString('id-ID')}) MENGELEBIHI Batas HET Maksimum (Rp ${commodity.maxPriceThreshold.toLocaleString('id-ID')})!`;
-  } else if (numericPrice < commodity.minPriceThreshold) {
-    thresholdAlert = true;
-    thresholdMsg = `PERINGATAN: Harga ${commodity.name} di ${market.name} (Rp ${numericPrice.toLocaleString('id-ID')}) DI BAWAH Batas HAP Minimum (Rp ${commodity.minPriceThreshold.toLocaleString('id-ID')})!`;
-  }
-
-  // Broadcast realtime WebSocket/SSE update
-  broadcastRealtimeUpdate('NEW_SURVEY', {
-    survey: newSurvey,
+  broadcastRealtimeUpdate('SURVEY_APPROVED', {
+    survey,
     summaries: computeCommoditySummaries(),
     matrix: computeMatrixRows(),
     thresholdAlert,
@@ -945,21 +1089,80 @@ app.post('/api/surveys', async (req: Request, res: Response) => {
 
   res.json({
     success: true,
-    data: newSurvey,
-    thresholdAlert,
-    thresholdMsg,
+    data: survey,
+    message: 'Data survei berhasil disetujui (ACC) dan telah dipublikasikan ke dasbor!',
+  });
+});
+
+// PUT /api/surveys/:id/reject (Admin Reject Survey)
+app.put('/api/surveys/:id/reject', async (req: Request, res: Response) => {
+  const actor = getActorFromReq(req);
+  if (
+    !actor ||
+    !(actor.role === 'ADMIN_1' || actor.role === 'ADMIN_2')
+  ) {
+    res.status(403).json({
+      success: false,
+      error: 'Akses ditolak: Hanya Admin yang diperbolehkan menolak data survei.',
+    });
+    return;
+  }
+
+  const { id } = req.params;
+  const { reason } = req.body;
+  const surveyIndex = surveysState.findIndex((s) => s.id === id);
+  if (surveyIndex === -1) {
+    res.status(404).json({ success: false, error: 'Data survei tidak ditemukan' });
+    return;
+  }
+
+  const survey = surveysState[surveyIndex];
+  survey.status = 'REJECTED';
+  survey.isVerified = false;
+  survey.rejectedReason = reason || 'Data survei ditolak oleh Admin.';
+
+  const rejectAuditLog: AuditLog = {
+    id: `log-${Date.now()}`,
+    userId: actor.id,
+    userEmail: actor.email,
+    userName: actor.name,
+    userRole: actor.role,
+    actionType: 'REJECT_SURVEY',
+    actionDetails: `Admin ${actor.name} MENOLAK survei harga ${survey.commodityName} di ${survey.marketName}. Alasan: ${survey.rejectedReason}`,
+    targetMarket: survey.marketName,
+    targetCommodity: survey.commodityName,
+    priceRecorded: survey.price,
+    ipAddress: (req.headers['x-forwarded-for'] as string) || req.socket.remoteAddress || '127.0.0.1',
+    createdAt: new Date().toISOString(),
+  };
+  auditLogsState.unshift(rejectAuditLog);
+
+  // Save to Supabase if configured
+  await dbUpdateSurveyStatus(survey.id, {
+    status: 'REJECTED',
+    isVerified: false,
+    rejectedReason: survey.rejectedReason,
+  });
+  await dbInsertAuditLog(rejectAuditLog);
+
+  res.json({
+    success: true,
+    data: survey,
+    message: 'Data survei telah ditolak.',
   });
 });
 
 // GET /api/prices/summary
 app.get('/api/prices/summary', (req: Request, res: Response) => {
-  const summaries = computeCommoditySummaries();
+  const { month, year } = req.query;
+  const summaries = computeCommoditySummaries(month as string, year as string);
   res.json({ success: true, data: summaries });
 });
 
 // GET /api/prices/matrix
 app.get('/api/prices/matrix', (req: Request, res: Response) => {
-  const matrix = computeMatrixRows();
+  const { month, year } = req.query;
+  const matrix = computeMatrixRows(month as string, year as string);
   res.json({ success: true, data: matrix, markets: marketsState });
 });
 
@@ -972,7 +1175,8 @@ app.get('/api/prices/trends', (req: Request, res: Response) => {
 app.post('/api/ai/analyze', async (req: Request, res: Response) => {
   try {
     const apiKey = process.env.GEMINI_API_KEY;
-    const summaries = computeCommoditySummaries();
+    const { month, year } = req.body;
+    const summaries = computeCommoditySummaries(month as string, year as string);
 
     if (!apiKey) {
       // Fallback structured AI response if API key is missing

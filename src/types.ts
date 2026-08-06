@@ -37,8 +37,13 @@ export interface PriceSurvey {
   photoUrl?: string;
   stockStatus: 'Melimpah' | 'Cukup' | 'Terbatas' | 'Langka';
   notes?: string;
+  surveyDate: string; // Tanggal pelaksanaan survei (YYYY-MM-DD)
+  status: 'PENDING' | 'APPROVED' | 'REJECTED'; // Status persetujuan/Acc Admin
   isVerified: boolean;
   createdAt: string;
+  approvedAt?: string;
+  approvedBy?: string;
+  rejectedReason?: string;
 }
 
 export interface CommodityPriceSummary {
@@ -121,7 +126,7 @@ export interface AuditLog {
   userEmail: string;
   userName: string;
   userRole: string;
-  actionType: 'INPUT_SURVEY' | 'UPDATE_PRICE' | 'VERIFY_SURVEY' | 'UPDATE_USER_PERMISSIONS' | 'LOGIN';
+  actionType: 'INPUT_SURVEY' | 'UPDATE_PRICE' | 'VERIFY_SURVEY' | 'UPDATE_USER_PERMISSIONS' | 'LOGIN' | 'APPROVE_SURVEY' | 'REJECT_SURVEY';
   actionDetails: string;
   targetMarket?: string;
   targetCommodity?: string;

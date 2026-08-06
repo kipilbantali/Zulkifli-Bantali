@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   Market,
@@ -25,6 +25,8 @@ import { MarketManagementModal } from './components/MarketManagementModal';
 import { CommodityManagementModal } from './components/CommodityManagementModal';
 import { ProfileModal } from './components/ProfileModal';
 import { AuditLogViewer } from './components/AuditLogViewer';
+import { ApprovalQueue } from './components/ApprovalQueue';
+import { MySurveys } from './components/MySurveys';
 import {
   Radio,
   Play,
@@ -36,10 +38,11 @@ import {
   AlertCircle,
   FileText,
   CheckCircle2,
+  Tag,
 } from 'lucide-react';
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'matrix' | 'trends' | 'surveyor' | 'ai' | 'sql'>('dashboard');
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'matrix' | 'trends' | 'surveyor' | 'ai' | 'sql' | 'approval' | 'my-surveys' | 'audit-logs'>('dashboard');
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
 
   // Data state
@@ -50,6 +53,21 @@ export default function App() {
   const [matrixRows, setMatrixRows] = useState<MatrixRow[]>([]);
   const [trendData, setTrendData] = useState<TrendDataPoint[]>([]);
   const [aiAnalysis, setAiAnalysis] = useState<AiAnalysisResult | null>(null);
+
+  // Month & Year Filter
+  const [selectedMonth, setSelectedMonth] = useState<string>('07');
+  const [selectedYear, setSelectedYear] = useState<string>('2026');
+
+  const selectedMonthRef = useRef('07');
+  const selectedYearRef = useRef('2026');
+
+  useEffect(() => {
+    selectedMonthRef.current = selectedMonth;
+  }, [selectedMonth]);
+
+  useEffect(() => {
+    selectedYearRef.current = selectedYear;
+  }, [selectedYear]);
 
   // Modals state
   const [showSurveyModal, setShowSurveyModal] = useState<boolean>(false);
@@ -67,15 +85,12 @@ export default function App() {
   const [lastUpdatedCommodityId, setLastUpdatedCommodityId] = useState<string | undefined>(undefined);
   const [realtimeToast, setRealtimeToast] = useState<string | null>(null);
   const [welcomeToast, setWelcomeToast] = useState<string | null>(null);
+  const [errorToast, setErrorToast] = useState<string | null>(null);
 
   const handleLoginSuccess = (user: UserProfile) => {
-    setCurrentUser(user);
     localStorage.setItem('pantau_harga_user', JSON.stringify(user));
-    setShowAuthModal(false);
-    setWelcomeToast(`Selamat datang, ${user.name}! Sesi Anda sebagai ${user.role} aktif.`);
-    setTimeout(() => {
-      setWelcomeToast(null);
-    }, 4500);
+    // Refresh web and return to dashboard
+    window.location.href = '/';
   };
 
   // Check current session on startup from device local storage
@@ -108,14 +123,14 @@ export default function App() {
   };
 
   // Fetch initial data
-  const fetchAllData = async () => {
+  const fetchAllData = async (m = selectedMonthRef.current, y = selectedYearRef.current) => {
     try {
       const [resMarkets, resCommodities, resSurveys, resSummary, resMatrix, resTrends] = await Promise.all([
         fetch('/api/markets').then((r) => r.json()),
         fetch('/api/commodities').then((r) => r.json()),
         fetch('/api/surveys').then((r) => r.json()),
-        fetch('/api/prices/summary').then((r) => r.json()),
-        fetch('/api/prices/matrix').then((r) => r.json()),
+        fetch(`/api/prices/summary?month=${m}&year=${y}`).then((r) => r.json()),
+        fetch(`/api/prices/matrix?month=${m}&year=${y}`).then((r) => r.json()),
         fetch('/api/prices/trends').then((r) => r.json()),
       ]);
 
@@ -131,8 +146,11 @@ export default function App() {
   };
 
   useEffect(() => {
+    fetchAllData(selectedMonth, selectedYear);
+  }, [selectedMonth, selectedYear]);
+
+  useEffect(() => {
     checkCurrentSession();
-    fetchAllData();
 
     // Subscribe to SSE real-time event stream
     const eventSource = new EventSource('/api/stream');
@@ -140,17 +158,29 @@ export default function App() {
       try {
         const payload = JSON.parse(event.data);
         if (payload.type === 'NEW_SURVEY') {
-          const { survey, summaries: newSummaries, matrix: newMatrix } = payload.data;
+          const { survey } = payload.data;
 
           setSurveys((prev) => [survey, ...prev.filter((s) => !(s.marketId === survey.marketId && s.commodityId === survey.commodityId))]);
-          if (newSummaries) setSummaries(newSummaries);
-          if (newMatrix) setMatrixRows(newMatrix);
-
           setLastUpdatedCommodityId(survey.commodityId);
           setRealtimeToast(`Update Baru: ${survey.commodityName} di ${survey.marketName} → Rp ${survey.price.toLocaleString('id-ID')}`);
 
           setTimeout(() => setRealtimeToast(null), 4000);
           setTimeout(() => setLastUpdatedCommodityId(undefined), 3000);
+          fetchAllData();
+        } else if (payload.type === 'PENDING_SURVEY_ADDED') {
+          const { survey } = payload.data;
+          setSurveys((prev) => [survey, ...prev.filter((s) => s.id !== survey.id)]);
+          fetchAllData();
+        } else if (payload.type === 'SURVEY_APPROVED') {
+          const { survey } = payload.data;
+
+          setSurveys((prev) => [survey, ...prev.filter((s) => s.id !== survey.id)]);
+          setLastUpdatedCommodityId(survey.commodityId);
+          setRealtimeToast(`ACC Disetujui: ${survey.commodityName} di ${survey.marketName} → Rp ${survey.price.toLocaleString('id-ID')} dipublikasikan!`);
+
+          setTimeout(() => setRealtimeToast(null), 4500);
+          setTimeout(() => setLastUpdatedCommodityId(undefined), 3000);
+          fetchAllData();
         }
       } catch (err) {
         console.error('SSE Error parsing data:', err);
@@ -172,6 +202,7 @@ export default function App() {
     photoUrl?: string;
     stockStatus: 'Melimpah' | 'Cukup' | 'Terbatas' | 'Langka';
     notes?: string;
+    surveyDate?: string;
   }) => {
     const res = await fetch('/api/surveys', {
       method: 'POST',
@@ -198,12 +229,14 @@ export default function App() {
     const res = await fetch('/api/ai/analyze', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ month: selectedMonth, year: selectedYear }),
     });
     const result = await res.json();
     if (result.success) {
       setAiAnalysis(result.data);
     } else {
-      alert('Gagal menjalankan AI Analysis: ' + result.error);
+      setErrorToast('Gagal menjalankan AI Analysis: ' + result.error);
+      setTimeout(() => setErrorToast(null), 5000);
     }
   };
 
@@ -218,7 +251,8 @@ export default function App() {
       console.error('Logout error:', e);
     }
     localStorage.removeItem('pantau_harga_user');
-    setCurrentUser(null);
+    // Refresh web and return to dashboard
+    window.location.href = '/';
   };
 
   // Trigger simulated live survey broadcast
@@ -243,6 +277,8 @@ export default function App() {
       notes: 'Laporan otomatis dari simulasi siaran lapangan',
     });
   };
+
+  const isAdmin = currentUser && (currentUser.role === 'ADMIN_1' || currentUser.role === 'ADMIN_2');
 
   return (
     <div className="min-h-screen bg-slate-100 text-slate-800 font-sans flex flex-col">
@@ -301,6 +337,27 @@ export default function App() {
         )}
       </AnimatePresence>
 
+      {/* Error Toast Banner */}
+      <AnimatePresence>
+        {errorToast && (
+          <motion.div
+            initial={{ opacity: 0, y: -20, scale: 0.95 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -20, scale: 0.95 }}
+            transition={{ duration: 0.3, ease: 'easeOut' }}
+            className="fixed top-32 right-5 z-50 bg-slate-900 text-white px-4 py-3 rounded-2xl shadow-2xl border border-rose-500/80 flex items-center space-x-3"
+          >
+            <AlertCircle className="w-5 h-5 text-rose-400 shrink-0" />
+            <div>
+              <span className="text-[10px] text-rose-300 font-bold uppercase tracking-wider block">
+                Terjadi Masalah
+              </span>
+              <span className="text-xs font-semibold">{errorToast}</span>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
       {/* Main Content Area */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
         <AnimatePresence mode="wait">
@@ -312,7 +369,7 @@ export default function App() {
             transition={{ duration: 0.35, ease: [0.16, 1, 0.3, 1] }}
           >
             {/* Quick Live Bar & Controls */}
-            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between bg-white p-4 rounded-2xl border border-slate-200/80 shadow-sm mb-6 gap-3">
+            <div className="flex flex-col md:flex-row md:items-center md:justify-between bg-white p-4 rounded-2xl border border-slate-200/80 shadow-sm mb-6 gap-3">
               <div className="flex items-center space-x-3">
                 <div className="w-2.5 h-2.5 bg-emerald-500 rounded-full animate-ping"></div>
                 <div>
@@ -324,6 +381,40 @@ export default function App() {
                   </p>
                 </div>
               </div>
+
+              {(activeTab === 'dashboard' || activeTab === 'matrix') && (
+                <div className="flex flex-wrap items-center gap-2 border-t md:border-t-0 pt-3 md:pt-0 border-slate-100">
+                  <span className="text-xs font-bold text-slate-700 whitespace-nowrap">Filter Periode:</span>
+                  <select
+                    value={selectedMonth}
+                    onChange={(e) => setSelectedMonth(e.target.value)}
+                    className="px-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500/20 text-slate-700 font-bold"
+                  >
+                    <option value="01">Januari</option>
+                    <option value="02">Februari</option>
+                    <option value="03">Maret</option>
+                    <option value="04">April</option>
+                    <option value="05">Mei</option>
+                    <option value="06">Juni</option>
+                    <option value="07">Juli</option>
+                    <option value="08">Agustus</option>
+                    <option value="09">September</option>
+                    <option value="10">Oktober</option>
+                    <option value="11">November</option>
+                    <option value="12">Desember</option>
+                  </select>
+                  <select
+                    value={selectedYear}
+                    onChange={(e) => setSelectedYear(e.target.value)}
+                    className="px-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500/20 text-slate-700 font-bold"
+                  >
+                    <option value="2024">2024</option>
+                    <option value="2025">2025</option>
+                    <option value="2026">2026</option>
+                    <option value="2027">2027</option>
+                  </select>
+                </div>
+              )}
             </div>
 
             {/* Tab 1: Main Dashboard */}
@@ -346,6 +437,9 @@ export default function App() {
                     setShowSurveyModal(true);
                   }}
                   lastUpdatedId={lastUpdatedCommodityId}
+                  currentUser={currentUser}
+                  selectedMonth={selectedMonth}
+                  selectedYear={selectedYear}
                 />
               </div>
             )}
@@ -360,6 +454,8 @@ export default function App() {
                   setSurveyModalMarketId(mktId);
                   setShowSurveyModal(true);
                 }}
+                selectedMonth={selectedMonth}
+                selectedYear={selectedYear}
               />
             )}
 
@@ -386,6 +482,32 @@ export default function App() {
 
             {/* Tab 6: Supabase SQL Script */}
             {activeTab === 'sql' && <SqlSchemaViewer />}
+
+            {/* Tab 7: Approval Queue */}
+            {activeTab === 'approval' && (
+              <ApprovalQueue
+                surveys={surveys}
+                markets={markets}
+                commodities={commodities}
+                currentUser={currentUser}
+                onRefreshData={fetchAllData}
+              />
+            )}
+
+            {/* Tab 8: My Surveys History */}
+            {activeTab === 'my-surveys' && (
+              <MySurveys
+                surveys={surveys}
+                currentUser={currentUser}
+                markets={markets}
+                commodities={commodities}
+              />
+            )}
+
+            {/* Tab 9: Audit Logs Activity */}
+            {activeTab === 'audit-logs' && (
+              <AuditLogViewer isEmbedded={true} />
+            )}
           </motion.div>
         </AnimatePresence>
       </main>
@@ -432,6 +554,10 @@ export default function App() {
           currentUser={currentUser}
           onRefreshCommodities={fetchAllData}
           onClose={() => setShowCommodityModal(false)}
+          onOpenAuthModal={() => {
+            setShowCommodityModal(false);
+            setShowAuthModal(true);
+          }}
         />
       )}
 
@@ -461,6 +587,10 @@ export default function App() {
         <ExportModal
           summaries={summaries}
           surveys={surveys}
+          markets={markets}
+          matrixRows={matrixRows}
+          selectedMonth={selectedMonth}
+          selectedYear={selectedYear}
           onClose={() => setShowExportModal(false)}
         />
       )}
@@ -484,7 +614,7 @@ export default function App() {
       )}
 
       {/* Footer */}
-      <footer className="bg-slate-900 text-slate-400 border-t border-slate-800 text-xs py-6 mt-12">
+      <footer className="bg-slate-900 text-slate-400 border-t border-slate-800 text-xs py-6 mt-12 pb-24 md:pb-6">
         <div className="max-w-7xl mx-auto px-4 text-center space-y-2">
           <div className="flex items-center justify-center space-x-2 text-white font-bold text-sm">
             <span>PantauHarga Kabupaten</span>
@@ -496,6 +626,37 @@ export default function App() {
           </p>
         </div>
       </footer>
+
+      {/* Mobile Floating Action Buttons (FABs) */}
+      <div className="fixed bottom-6 right-4 z-40 md:hidden flex flex-col space-y-3 items-end">
+        {/* + Komoditas Floating Button */}
+        <button
+          onClick={() => setShowCommodityModal(true)}
+          className="flex items-center space-x-2 px-3 py-2 rounded-full bg-teal-950/90 text-teal-300 border border-teal-700/80 shadow-lg shadow-teal-900/40 hover:scale-105 active:scale-95 transition-all"
+        >
+          <span className="text-[11px] font-bold">+ Komoditas</span>
+          <div className="w-7 h-7 rounded-full bg-teal-600 text-white flex items-center justify-center shrink-0">
+            <Tag className="w-3.5 h-3.5" />
+          </div>
+        </button>
+
+        {/* + Input Survei Floating Button */}
+        {!isAdmin && (
+          <button
+            onClick={() => {
+              setSurveyModalCommodityId(undefined);
+              setSurveyModalMarketId(undefined);
+              setShowSurveyModal(true);
+            }}
+            className="flex items-center space-x-2 px-4 py-2.5 rounded-full bg-gradient-to-r from-emerald-600 to-teal-600 text-white shadow-xl shadow-emerald-900/50 hover:scale-105 active:scale-95 transition-all border border-emerald-500/30"
+          >
+            <span className="text-xs font-extrabold">+ Input Survei</span>
+            <div className="w-8 h-8 rounded-full bg-emerald-500 text-white flex items-center justify-center shrink-0 animate-pulse">
+              <PlusCircle className="w-4 h-4" />
+            </div>
+          </button>
+        )}
+      </div>
     </div>
   );
 }

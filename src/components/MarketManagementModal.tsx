@@ -34,7 +34,7 @@ export const MarketManagementModal: React.FC<MarketManagementModalProps> = ({
 
   // Form states for Add / Edit
   const [name, setName] = useState('');
-  const [district, setDistrict] = useState('Kecamatan Kota');
+  const [district, setDistrict] = useState('Kabupaten Boalemo');
   const [address, setAddress] = useState('');
   const [latitude, setLatitude] = useState('-7.6298');
   const [longitude, setLongitude] = useState('111.5239');
@@ -45,7 +45,7 @@ export const MarketManagementModal: React.FC<MarketManagementModalProps> = ({
 
   const resetForm = () => {
     setName('');
-    setDistrict('Kecamatan Kota');
+    setDistrict('Kabupaten Boalemo');
     setAddress('');
     setLatitude('-7.6298');
     setLongitude('111.5239');
@@ -268,14 +268,21 @@ export const MarketManagementModal: React.FC<MarketManagementModalProps> = ({
                   <label className="block text-xs font-bold text-slate-700 mb-1">
                     Wilayah Kecamatan <span className="text-rose-500">*</span>
                   </label>
-                  <input
-                    type="text"
+                  <select
                     value={district}
                     onChange={(e) => setDistrict(e.target.value)}
-                    placeholder="Contoh: Kecamatan Mejayan"
                     className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs font-semibold focus:ring-2 focus:ring-emerald-500 focus:outline-none"
                     required
-                  />
+                  >
+                    <option value="Kabupaten Boalemo">Kabupaten Boalemo</option>
+                    <option value="Kecamatan Paguyaman">Kecamatan Paguyaman</option>
+                    <option value="Kecamatan Paguyaman Pantai">Kecamatan Paguyaman Pantai</option>
+                    <option value="Kecamatan Wonosari">Kecamatan Wonosari</option>
+                    <option value="Kecamatan Dulupi">Kecamatan Dulupi</option>
+                    <option value="Kecamatan Tilamuta">Kecamatan Tilamuta</option>
+                    <option value="Kecamatan Botumoito">Kecamatan Botumoito</option>
+                    <option value="Kecamatan Mananggu">Kecamatan Mananggu</option>
+                  </select>
                 </div>
 
                 <div className="sm:col-span-2">

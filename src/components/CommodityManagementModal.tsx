@@ -21,6 +21,7 @@ interface CommodityManagementModalProps {
   currentUser: UserProfile | null;
   onRefreshCommodities: () => void;
   onClose: () => void;
+  onOpenAuthModal?: () => void;
 }
 
 export const CommodityManagementModal: React.FC<CommodityManagementModalProps> = ({
@@ -28,6 +29,7 @@ export const CommodityManagementModal: React.FC<CommodityManagementModalProps> =
   currentUser,
   onRefreshCommodities,
   onClose,
+  onOpenAuthModal,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [editingCmdId, setEditingCmdId] = useState<string | null>(null);
@@ -58,6 +60,10 @@ export const CommodityManagementModal: React.FC<CommodityManagementModalProps> =
   };
 
   const handleStartEdit = (cmd: Commodity) => {
+    if (!currentUser) {
+      setErrorMsg('Akses Ditolak: Anda harus login sebagai Admin atau User/Petugas untuk mengubah komoditas.');
+      return;
+    }
     setEditingCmdId(cmd.id);
     setName(cmd.name);
     setCategory(cmd.category);
@@ -71,6 +77,10 @@ export const CommodityManagementModal: React.FC<CommodityManagementModalProps> =
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!currentUser) {
+      setErrorMsg('Akses Ditolak: Anda harus login sebagai Admin atau User/Petugas untuk menginput komoditas baru.');
+      return;
+    }
     if (!name.trim() || !unit.trim()) {
       setErrorMsg('Nama komoditas dan satuan ukur wajib diisi');
       return;
@@ -134,6 +144,10 @@ export const CommodityManagementModal: React.FC<CommodityManagementModalProps> =
   };
 
   const handleDelete = async (cmd: Commodity) => {
+    if (!currentUser) {
+      setErrorMsg('Akses Ditolak: Anda harus login sebagai Admin atau User/Petugas untuk menghapus komoditas.');
+      return;
+    }
     if (!window.confirm(`Apakah Anda yakin ingin menghapus komoditas pangan "${cmd.name}"?`)) {
       return;
     }
@@ -213,6 +227,32 @@ export const CommodityManagementModal: React.FC<CommodityManagementModalProps> =
           </div>
         )}
 
+        {/* Public Lock Notice Banner */}
+        {!currentUser && (
+          <div className="bg-amber-50 border-b border-amber-200 p-4 text-xs flex items-center justify-between gap-3 shrink-0">
+            <div className="flex items-center space-x-3 text-amber-950 font-semibold">
+              <ShieldCheck className="w-5 h-5 text-amber-600 shrink-0" />
+              <div>
+                <span className="font-bold block text-amber-900">Akses Terkunci (Mode Publik / Tanpa Login)</span>
+                <span className="text-amber-800 text-[11px] font-normal">
+                  Penginputan &amp; pengelolaan jenis komoditas dikunci khusus untuk role <strong>Admin</strong> dan <strong>User (Petugas Lapangan)</strong>.
+                </span>
+              </div>
+            </div>
+            {onOpenAuthModal && (
+              <button
+                onClick={() => {
+                  onClose();
+                  onOpenAuthModal();
+                }}
+                className="px-3.5 py-2 bg-gradient-to-r from-amber-600 to-amber-700 hover:from-amber-500 hover:to-amber-600 text-white font-bold rounded-xl text-xs shrink-0 shadow-sm transition-all"
+              >
+                Masuk Akun / Login
+              </button>
+            )}
+          </div>
+        )}
+
         {/* Toolbar */}
         <div className="p-4 bg-slate-50 border-b border-slate-200 flex flex-col sm:flex-row items-center justify-between gap-3 shrink-0">
           <div className="relative w-full sm:w-80">
@@ -229,6 +269,15 @@ export const CommodityManagementModal: React.FC<CommodityManagementModalProps> =
           {!showAddForm ? (
             <button
               onClick={() => {
+                if (!currentUser) {
+                  if (onOpenAuthModal) {
+                    onClose();
+                    onOpenAuthModal();
+                  } else {
+                    setErrorMsg('Akses ditolak: Silakan login sebagai Admin atau User/Petugas terlebih dahulu.');
+                  }
+                  return;
+                }
                 resetForm();
                 setShowAddForm(true);
               }}
