@@ -1343,8 +1343,16 @@ Berikan respons JSON murni tanpa markdown triple backticks dengan skema berikut:
   }
 });
 
-// Start Server Setup with Vite
+// Export app for serverless platforms like Vercel
+export default app;
+
+// Start Server Setup with Vite (only if NOT running in serverless environment)
 async function startServer() {
+  if (process.env.VERCEL) {
+    console.log('Running in Vercel serverless environment. Port listener skipped.');
+    return;
+  }
+
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
