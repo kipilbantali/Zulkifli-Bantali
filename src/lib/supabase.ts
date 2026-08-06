@@ -13,7 +13,12 @@ export function getSupabase(): SupabaseClient | null {
     return null;
   }
   if (!supabaseClient) {
-    supabaseClient = createClient(supabaseUrl, supabaseAnonKey);
+    try {
+      supabaseClient = createClient(supabaseUrl, supabaseAnonKey);
+    } catch (err) {
+      console.error('Failed to initialize client-side Supabase client:', err);
+      return null;
+    }
   }
   return supabaseClient;
 }

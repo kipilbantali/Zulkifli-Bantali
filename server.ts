@@ -47,6 +47,16 @@ const PORT = 3000;
 
 app.use(express.json({ limit: '10mb' }));
 
+// Middleware to ensure database state is synchronized before serving any request
+app.use(async (req, res, next) => {
+  try {
+    await getSyncPromise();
+  } catch (err) {
+    console.error('Error ensuring Supabase state sync:', err);
+  }
+  next();
+});
+
 // Application data state with initial fallback defaults
 let marketsState: Market[] = [...INITIAL_MARKETS];
 let commoditiesState: Commodity[] = [...INITIAL_COMMODITIES];
@@ -54,6 +64,10 @@ let surveysState: PriceSurvey[] = generateSeedSurveys();
 let trendHistoryState: TrendDataPoint[] = generateTrendHistory();
 let usersState: UserProfile[] = [...INITIAL_USERS];
 let auditLogsState: AuditLog[] = [...INITIAL_AUDIT_LOGS];
+
+let lastSyncTime = 0;
+let syncPromise: Promise<void> | null = null;
+let hasRunCleanup = false;
 
 // State sync function with Supabase database
 async function syncStateFromSupabase() {
@@ -83,15 +97,13 @@ async function syncStateFromSupabase() {
     if (dbLogs && dbLogs.length > 0) {
       auditLogsState = dbLogs;
     }
+    lastSyncTime = Date.now();
   } catch (err) {
     console.error('Error syncing state from Supabase:', err);
+  } finally {
+    syncPromise = null;
   }
 }
-
-// Initial state sync on startup
-syncStateFromSupabase().then(() => {
-  runLifecyclePhotoCleanup().catch(() => {});
-});
 
 // Auto Photo Cleanup Lifecycle Policy (Delete/fallback photos older than 90 days)
 async function runLifecyclePhotoCleanup() {
@@ -125,15 +137,45 @@ async function runLifecyclePhotoCleanup() {
   }
 }
 
-// Periodic background sync every 10 seconds to pick up direct database edits from Supabase Console
-setInterval(() => {
-  syncStateFromSupabase().catch(() => {});
-}, 10000);
+// Ensure database state is synchronized, with caching for performance (e.g. 5 seconds)
+function getSyncPromise(force = false) {
+  if (!isSupabaseConfigured) {
+    return Promise.resolve();
+  }
 
-// Periodic background photo cleanup every 12 hours
-setInterval(() => {
-  runLifecyclePhotoCleanup().catch(() => {});
-}, 12 * 60 * 60 * 1000);
+  const cacheDuration = 5000; // 5 seconds cache
+  const isExpired = Date.now() - lastSyncTime > cacheDuration;
+
+  if (force || lastSyncTime === 0 || isExpired) {
+    if (!syncPromise) {
+      syncPromise = syncStateFromSupabase().then(() => {
+        if (!hasRunCleanup) {
+          hasRunCleanup = true;
+          return runLifecyclePhotoCleanup();
+        }
+      }).catch((err) => {
+        console.error('Error during automatic state sync:', err);
+      });
+    }
+    return syncPromise;
+  }
+
+  return Promise.resolve();
+}
+
+// Initial state sync on startup (and cleanup)
+getSyncPromise().catch(() => {});
+
+// Periodic background sync and photo cleanup (only if NOT running in serverless environment)
+if (!process.env.VERCEL) {
+  setInterval(() => {
+    syncStateFromSupabase().catch(() => {});
+  }, 10000);
+
+  setInterval(() => {
+    runLifecyclePhotoCleanup().catch(() => {});
+  }, 12 * 60 * 60 * 1000);
+}
 
 // Helper to resolve request actor dynamically per device / request header
 function getActorFromReq(req: Request) {

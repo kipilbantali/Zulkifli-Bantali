@@ -8,9 +8,17 @@ export const isSupabaseConfigured = Boolean(
   supabaseUrl && supabaseKey && !supabaseUrl.includes('your-project-ref')
 );
 
-export const supabase: SupabaseClient | null = isSupabaseConfigured
-  ? createClient(supabaseUrl, supabaseKey)
-  : null;
+let supabaseInstance: SupabaseClient | null = null;
+if (isSupabaseConfigured) {
+  try {
+    supabaseInstance = createClient(supabaseUrl, supabaseKey);
+  } catch (err) {
+    console.error('Failed to initialize server-side Supabase client:', err);
+    supabaseInstance = null;
+  }
+}
+
+export const supabase = supabaseInstance;
 
 export function isValidUUID(str: string): boolean {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(str);
