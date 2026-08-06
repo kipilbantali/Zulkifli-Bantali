@@ -39,6 +39,7 @@ import {
   dbUpdateSurveyStatus,
   dbFetchAuditLogs,
   dbInsertAuditLog,
+  dbCleanupOldPhotos,
 } from './src/lib/serverSupabase';
 
 const app = express();
@@ -88,12 +89,51 @@ async function syncStateFromSupabase() {
 }
 
 // Initial state sync on startup
-syncStateFromSupabase();
+syncStateFromSupabase().then(() => {
+  runLifecyclePhotoCleanup().catch(() => {});
+});
+
+// Auto Photo Cleanup Lifecycle Policy (Delete/fallback photos older than 90 days)
+async function runLifecyclePhotoCleanup() {
+  const ninetyDaysAgo = new Date();
+  ninetyDaysAgo.setDate(ninetyDaysAgo.getDate() - 90);
+  const cutoffDate = ninetyDaysAgo.toISOString().split('T')[0];
+
+  let cleanedCount = 0;
+  const placeholderPhoto = 'https://images.unsplash.com/photo-1542838132-92c53300491e?auto=format&fit=crop&w=400&q=80';
+
+  surveysState = surveysState.map((srv) => {
+    if (srv.surveyDate && srv.surveyDate < cutoffDate) {
+      if (srv.photoUrl && srv.photoUrl !== placeholderPhoto) {
+        cleanedCount++;
+        return { ...srv, photoUrl: placeholderPhoto };
+      }
+    }
+    return srv;
+  });
+
+  if (isSupabaseConfigured) {
+    try {
+      await dbCleanupOldPhotos(cutoffDate);
+    } catch (err) {
+      console.error('Error executing DB photo lifecycle cleanup:', err);
+    }
+  }
+
+  if (cleanedCount > 0) {
+    console.log(`[Lifecycle Policy] Cleaned up ${cleanedCount} old photos older than 90 days (Cutoff: ${cutoffDate}).`);
+  }
+}
 
 // Periodic background sync every 10 seconds to pick up direct database edits from Supabase Console
 setInterval(() => {
   syncStateFromSupabase().catch(() => {});
 }, 10000);
+
+// Periodic background photo cleanup every 12 hours
+setInterval(() => {
+  runLifecyclePhotoCleanup().catch(() => {});
+}, 12 * 60 * 60 * 1000);
 
 // Helper to resolve request actor dynamically per device / request header
 function getActorFromReq(req: Request) {
@@ -454,6 +494,16 @@ app.put('/api/profile/change-password', async (req: Request, res: Response) => {
 // GET /api/audit-logs
 app.get('/api/audit-logs', (req: Request, res: Response) => {
   res.json({ success: true, data: auditLogsState });
+});
+
+// POST /api/admin/cleanup-photos (Manual run of the auto-cleanup photo policy)
+app.post('/api/admin/cleanup-photos', async (req: Request, res: Response) => {
+  try {
+    await runLifecyclePhotoCleanup();
+    res.json({ success: true, message: 'Kebijakan siklus penghapusan otomatis foto (>90 hari) berhasil dijalankan!' });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
 });
 
 // User Management Endpoints

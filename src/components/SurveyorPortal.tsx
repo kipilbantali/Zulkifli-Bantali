@@ -36,7 +36,7 @@ interface SurveyorPortalProps {
     stockStatus: 'Melimpah' | 'Cukup' | 'Terbatas' | 'Langka';
     notes?: string;
     surveyDate?: string;
-  }) => Promise<void>;
+  }) => Promise<any>;
   onOpenAuthModal: () => void;
   onClose?: () => void;
 }
@@ -129,15 +129,68 @@ export const SurveyorPortal: React.FC<SurveyorPortalProps> = ({
     setPriceInput(cleanNum);
   };
 
-  // Mock photo selection
-  const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) {
+  // Compress image on client-side before sending/saving
+  const compressImage = (file: File, maxWidth: number = 1024, quality: number = 0.75): Promise<string> => {
+    return new Promise((resolve, reject) => {
       const reader = new FileReader();
-      reader.onloadend = () => {
-        setPhotoPreview(reader.result as string);
+      reader.onload = (event) => {
+        const img = new Image();
+        img.onload = () => {
+          const canvas = document.createElement('canvas');
+          let width = img.width;
+          let height = img.height;
+
+          if (width > maxWidth || height > maxWidth) {
+            if (width > height) {
+              height = Math.round((height * maxWidth) / width);
+              width = maxWidth;
+            } else {
+              width = Math.round((width * maxWidth) / height);
+              height = maxWidth;
+            }
+          }
+
+          canvas.width = width;
+          canvas.height = height;
+
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            resolve(event.target?.result as string); // Fallback
+            return;
+          }
+
+          ctx.drawImage(img, 0, 0, width, height);
+          const dataUrl = canvas.toDataURL('image/jpeg', quality);
+          resolve(dataUrl);
+        };
+        img.onerror = () => {
+          reject(new Error('Gagal memuat file gambar untuk dikompresi.'));
+        };
+        img.src = event.target?.result as string;
+      };
+      reader.onerror = () => {
+        reject(new Error('Gagal membaca file gambar.'));
       };
       reader.readAsDataURL(file);
+    });
+  };
+
+  // Photo selection with client-side compression
+  const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      try {
+        const compressedDataUrl = await compressImage(file, 1024, 0.75);
+        setPhotoPreview(compressedDataUrl);
+      } catch (err: any) {
+        console.error('Error compressing image:', err);
+        // Fallback to original reader if compression fails
+        const reader = new FileReader();
+        reader.onloadend = () => {
+          setPhotoPreview(reader.result as string);
+        };
+        reader.readAsDataURL(file);
+      }
     }
   };
 
@@ -160,7 +213,7 @@ export const SurveyorPortal: React.FC<SurveyorPortalProps> = ({
     setErrorBanner(null);
 
     try {
-      await onSubmitSurvey({
+      const result = await onSubmitSurvey({
         marketId: selectedMarketId,
         commodityId: selectedCommodityId,
         price: Number(priceInput),
@@ -172,9 +225,15 @@ export const SurveyorPortal: React.FC<SurveyorPortalProps> = ({
         surveyDate,
       });
 
-      setSuccessBanner(
-        `Berhasil! Hasil survei ${currentCommodity?.name} di ${currentMarket?.name} telah diajukan dan sedang menunggu persetujuan (ACC) Admin.`
-      );
+      if (result && result.offline) {
+        setSuccessBanner(
+          `Koneksi offline/tidak stabil. Hasil survei ${currentCommodity?.name} disimpan di antrean lokal (IndexedDB) dan akan diunggah otomatis saat internet stabil!`
+        );
+      } else {
+        setSuccessBanner(
+          `Berhasil! Hasil survei ${currentCommodity?.name} di ${currentMarket?.name} telah diajukan dan sedang menunggu persetujuan (ACC) Admin.`
+        );
+      }
       setPriceInput('');
       setPhotoPreview(null);
       setNotes('');
@@ -182,7 +241,7 @@ export const SurveyorPortal: React.FC<SurveyorPortalProps> = ({
       setTimeout(() => {
         setSuccessBanner(null);
         if (onClose) onClose();
-      }, 2500);
+      }, 3500);
     } catch (err: any) {
       setErrorBanner('Gagal menyimpan hasil survei: ' + err.message);
       setTimeout(() => setErrorBanner(null), 6000);

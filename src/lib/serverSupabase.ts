@@ -425,6 +425,20 @@ export async function dbUpdateSurveyStatus(
   }
 }
 
+export async function dbCleanupOldPhotos(cutoffDate: string): Promise<boolean> {
+  if (!supabase) return false;
+  try {
+    const { error } = await supabase
+      .from('price_surveys')
+      .update({ photo_url: 'https://images.unsplash.com/photo-1542838132-92c53300491e?auto=format&fit=crop&w=400&q=80' })
+      .lt('survey_date', cutoffDate);
+    return !error;
+  } catch (err) {
+    console.error('dbCleanupOldPhotos error:', err);
+    return false;
+  }
+}
+
 // ---------------- AUDIT LOGS ----------------
 export async function dbFetchAuditLogs(): Promise<AuditLog[] | null> {
   if (!supabase) return null;

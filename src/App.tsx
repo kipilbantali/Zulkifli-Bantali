@@ -27,6 +27,7 @@ import { ProfileModal } from './components/ProfileModal';
 import { AuditLogViewer } from './components/AuditLogViewer';
 import { ApprovalQueue } from './components/ApprovalQueue';
 import { MySurveys } from './components/MySurveys';
+import { isOnline, addToQueue, getQueue, removeFromQueue } from './lib/offlineQueue';
 import {
   Radio,
   Play,
@@ -86,6 +87,9 @@ export default function App() {
   const [realtimeToast, setRealtimeToast] = useState<string | null>(null);
   const [welcomeToast, setWelcomeToast] = useState<string | null>(null);
   const [errorToast, setErrorToast] = useState<string | null>(null);
+  const [successToast, setSuccessToast] = useState<string | null>(null);
+  const [offlineQueueCount, setOfflineQueueCount] = useState<number>(0);
+  const [isBrowserOnline, setIsBrowserOnline] = useState<boolean>(isOnline());
 
   const handleLoginSuccess = (user: UserProfile) => {
     localStorage.setItem('pantau_harga_user', JSON.stringify(user));
@@ -145,9 +149,94 @@ export default function App() {
     }
   };
 
+  // Sync offline queue items to server
+  const syncOfflineQueue = async () => {
+    if (!isOnline()) {
+      setIsBrowserOnline(false);
+      return;
+    }
+    setIsBrowserOnline(true);
+    try {
+      const queue = await getQueue();
+      setOfflineQueueCount(queue.length);
+      if (queue.length === 0) return;
+
+      console.log(`[Offline Sync] Found ${queue.length} items in offline queue. Synchronizing...`);
+
+      for (const item of queue) {
+        try {
+          const res = await fetch('/api/surveys', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(currentUser ? { 'x-user-id': currentUser.id, 'x-user-email': currentUser.email } : {}),
+            },
+            body: JSON.stringify({
+              marketId: item.marketId,
+              commodityId: item.commodityId,
+              price: item.price,
+              surveyorName: item.surveyorName,
+              surveyorEmail: item.surveyorEmail,
+              photoUrl: item.photoUrl,
+              stockStatus: item.stockStatus,
+              notes: item.notes,
+              surveyDate: item.surveyDate,
+              userId: currentUser?.id,
+            }),
+          });
+          const result = await res.json();
+          if (result.success) {
+            await removeFromQueue(item.id);
+            console.log(`[Offline Sync] Synced item ${item.id} successfully.`);
+          }
+        } catch (err) {
+          console.error(`[Offline Sync] Failed to sync item ${item.id}:`, err);
+        }
+      }
+
+      const updatedQueue = await getQueue();
+      setOfflineQueueCount(updatedQueue.length);
+      if (updatedQueue.length === 0) {
+        setSuccessToast('Semua antrean hasil survei offline berhasil disinkronkan ke server!');
+        setTimeout(() => setSuccessToast(null), 5000);
+      }
+      fetchAllData();
+    } catch (err) {
+      console.error('[Offline Sync] Error running sync routine:', err);
+    }
+  };
+
   useEffect(() => {
     fetchAllData(selectedMonth, selectedYear);
   }, [selectedMonth, selectedYear]);
+
+  useEffect(() => {
+    // Initial queue count check
+    getQueue().then((q) => setOfflineQueueCount(q.length)).catch(() => {});
+
+    const handleOnline = () => {
+      setIsBrowserOnline(true);
+      syncOfflineQueue();
+    };
+
+    const handleOffline = () => {
+      setIsBrowserOnline(false);
+    };
+
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+
+    // Run sync periodic check every 25 seconds
+    const interval = setInterval(() => {
+      syncOfflineQueue();
+    }, 25000);
+
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+      clearInterval(interval);
+    };
+  }, [currentUser]);
 
   useEffect(() => {
     checkCurrentSession();
@@ -204,24 +293,47 @@ export default function App() {
     notes?: string;
     surveyDate?: string;
   }) => {
-    const res = await fetch('/api/surveys', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(currentUser ? { 'x-user-id': currentUser.id, 'x-user-email': currentUser.email } : {}),
-      },
-      body: JSON.stringify({
-        ...surveyInput,
-        surveyorEmail: currentUser?.email || surveyInput.surveyorEmail,
-        surveyorName: currentUser?.name || surveyInput.surveyorName,
-        userId: currentUser?.id,
-      }),
-    });
-    const result = await res.json();
-    if (!result.success) {
-      throw new Error(result.error || 'Gagal menyimpan data');
+    const fallbackSurveyDate = surveyInput.surveyDate || new Date().toISOString().split('T')[0];
+    const fullInput = {
+      ...surveyInput,
+      surveyDate: fallbackSurveyDate,
+      surveyorEmail: currentUser?.email || surveyInput.surveyorEmail || '',
+      surveyorName: currentUser?.name || surveyInput.surveyorName || 'Petugas Lapangan',
+    };
+
+    if (!isOnline()) {
+      console.log('App is offline, saving survey to IndexedDB queue.');
+      await addToQueue(fullInput);
+      const queue = await getQueue();
+      setOfflineQueueCount(queue.length);
+      return { success: true, offline: true };
     }
-    await fetchAllData();
+
+    try {
+      const res = await fetch('/api/surveys', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(currentUser ? { 'x-user-id': currentUser.id, 'x-user-email': currentUser.email } : {}),
+        },
+        body: JSON.stringify({
+          ...fullInput,
+          userId: currentUser?.id,
+        }),
+      });
+      const result = await res.json();
+      if (!result.success) {
+        throw new Error(result.error || 'Gagal menyimpan data');
+      }
+      await fetchAllData();
+      return { success: true, offline: false };
+    } catch (err) {
+      console.warn('Network request failed, queueing survey offline:', err);
+      await addToQueue(fullInput);
+      const queue = await getQueue();
+      setOfflineQueueCount(queue.length);
+      return { success: true, offline: true };
+    }
   };
 
   // Run Gemini AI Analysis
@@ -357,6 +469,47 @@ export default function App() {
           </motion.div>
         )}
       </AnimatePresence>
+
+      {/* Success Toast Banner */}
+      <AnimatePresence>
+        {successToast && (
+          <motion.div
+            initial={{ opacity: 0, y: -20, scale: 0.95 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -20, scale: 0.95 }}
+            transition={{ duration: 0.3, ease: 'easeOut' }}
+            className="fixed top-32 right-5 z-50 bg-slate-900 text-white px-4 py-3 rounded-2xl shadow-2xl border border-emerald-500/80 flex items-center space-x-3"
+          >
+            <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />
+            <div>
+              <span className="text-[10px] text-emerald-300 font-bold uppercase tracking-wider block">
+                Berhasil
+              </span>
+              <span className="text-xs font-semibold">{successToast}</span>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Offline Mode Indicator & Sync Status */}
+      {(!isBrowserOnline || offlineQueueCount > 0) && (
+        <div className="fixed bottom-24 md:bottom-5 left-5 z-50 bg-slate-900 text-white px-4 py-3 rounded-2xl shadow-2xl border border-amber-500/80 flex items-center space-x-3">
+          <Clock className="w-5 h-5 text-amber-400 animate-pulse shrink-0" />
+          <div>
+            <div className="flex items-center space-x-1.5">
+              <span className={`w-2 h-2 rounded-full ${isBrowserOnline ? 'bg-emerald-500' : 'bg-rose-500'}`}></span>
+              <span className="text-[10px] text-amber-300 font-bold uppercase tracking-wider block">
+                {isBrowserOnline ? 'Koneksi Online' : 'Koneksi Terputus (Offline)'}
+              </span>
+            </div>
+            <span className="text-xs font-semibold block text-slate-200">
+              {offlineQueueCount > 0 
+                ? `${offlineQueueCount} data survei di antrean lokal (menunggu sinkronisasi otomatis)` 
+                : 'Mode offline aktif. Input survei Anda akan disimpan lokal.'}
+            </span>
+          </div>
+        </div>
+      )}
 
       {/* Main Content Area */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
